@@ -29,6 +29,7 @@ export function createInput({ target, enabled = () => true, onAction = () => {},
   const stick = { x: 0, y: 0 }; // x: right +, y: down + (raw mouse sense)
   const look = { yaw: 0, pitch: 0 }; // yaw: right +, pitch: up +
   let rmb = false;
+  let lmb = false; // fire (only counts while pointer-locked)
   let alt = false;
   let moved = false;
   let locked = false;
@@ -40,6 +41,7 @@ export function createInput({ target, enabled = () => true, onAction = () => {},
   function releaseAll() {
     keys.clear();
     rmb = false;
+    lmb = false;
     alt = false;
   }
 
@@ -67,7 +69,7 @@ export function createInput({ target, enabled = () => true, onAction = () => {},
       }
       return;
     }
-    if (enabled() && /^(Key[WSADQEFX]|Arrow(Up|Down|Left|Right)|Shift(Left|Right))$/.test(e.code)) e.preventDefault();
+    if (enabled() && /^(Key[WSADQEFX]|Space|Arrow(Up|Down|Left|Right)|Shift(Left|Right))$/.test(e.code)) e.preventDefault();
   });
   window.addEventListener("keyup", (e) => {
     if (e.code === "AltLeft" || e.code === "AltRight") alt = false;
@@ -97,9 +99,12 @@ export function createInput({ target, enabled = () => true, onAction = () => {},
   });
   document.addEventListener("mousedown", (e) => {
     if (e.button === 2 && enabled()) rmb = true;
+    // The click that engages pointer lock arrives while !locked, so it never fires.
+    if (e.button === 0 && enabled() && locked) lmb = true;
   });
   document.addEventListener("mouseup", (e) => {
     if (e.button === 2) rmb = false;
+    if (e.button === 0) lmb = false;
   });
   document.addEventListener("contextmenu", (e) => e.preventDefault());
   target.addEventListener("click", () => {
@@ -111,6 +116,7 @@ export function createInput({ target, enabled = () => true, onAction = () => {},
     locked = document.pointerLockElement === target;
     if (!locked) {
       rmb = false;
+      lmb = false;
       alt = false;
     }
     onLock(locked);
@@ -146,8 +152,8 @@ export function createInput({ target, enabled = () => true, onAction = () => {},
       padPrev[name] = now;
     };
     edge("Y", 3, () => onAction("camera"));
-    edge("LB", 4, () => onAction("target", -1));
-    edge("RB", 5, () => onAction("target", 1));
+    edge("DL", 14, () => onAction("target", -1));
+    edge("DR", 15, () => onAction("target", 1));
     const ax = (i) => dz(pad.axes[i] ?? 0);
     return {
       yaw: ax(0),
@@ -158,6 +164,7 @@ export function createInput({ target, enabled = () => true, onAction = () => {},
       boost: b(0),
       stop: b(1),
       align: b(2),
+      fire: b(5),
     };
   }
 
@@ -194,6 +201,7 @@ export function createInput({ target, enabled = () => true, onAction = () => {},
       boost: keys.has("ShiftLeft") || keys.has("ShiftRight") || !!pad?.boost,
       stop: keys.has("KeyX") || !!pad?.stop,
       align: keys.has("KeyF") || !!pad?.align,
+      fire: lmb || keys.has("Space") || !!pad?.fire,
       look: { yaw: look.yaw, pitch: look.pitch },
       stick: { x: sx, y: sy },
     };

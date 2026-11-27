@@ -5,16 +5,18 @@ import { BODIES, BODY_BY_ID, C_KM_S, FIELD_BY_ID, KM_PER_LY } from "../public/js
 import { density, fieldDistance, fromFieldLocal, rocksNear, sweep, toFieldLocal } from "../public/js/asteroids.js";
 import { dot, len, qrot, RIGHT, sub } from "../public/js/vec.js";
 import {
-  angleTo, forwardOf, fromSave, IMPACT_KEEP, lookQuat, newGame, relTo, speedCap, step, surfaceDistance, toSave, upOf,
+  angleTo, forwardOf, fromSave, IMPACT_KEEP, LASER_COOL_TIME, LASER_HEAT_TIME, LASER_MAX_R, laserTarget, laserTime,
+  lookQuat, newGame, relTo, speedCap, step, surfaceDistance, toSave, upOf,
 } from "../public/js/sim.js";
 
 const idle = { pitch: 0, yaw: 0, roll: 0, thrust: false, brake: false, boost: false, stop: false, align: false };
 const run = (state, input, seconds, dt = 1 / 60) => {
-  const ev = { arrived: [], impacts: [] };
+  const ev = { arrived: [], impacts: [], destroyed: [] };
   for (let t = 0; t < seconds; t += dt) {
     const e = step(state, { ...idle, ...input }, dt);
     ev.arrived.push(...e.arrived);
     ev.impacts.push(...e.impacts);
+    ev.destroyed.push(...e.destroyed);
   }
   return ev;
 };
@@ -213,4 +215,59 @@ test("auto-align steers around a planet in the way (Ceres is behind Earth at the
   s.targetId = "ceres";
   const ev = run(s, { thrust: true, boost: true, align: true }, 60, 1 / 30);
   assert.ok(ev.arrived.some((b) => b.id === "ceres"));
+});
+
+// --- mining laser --------------------------------------------------------------------
+
+// A ship parked `gap` km from a rock of the Ceres field, nose on it.
+function facingRock(pick, gap = 10) {
+  const s = newGame();
+  const f = FIELD_BY_ID["ceres-field"];
+  const rock = rocksNear(f, 0, [0, 0, 6000], 300).filter(pick)[0];
+  const c = fromFieldLocal(f, [rock.x, rock.y, rock.z]);
+  // Approach from field-local +x, checking nothing else sits on the line.
+  s.ship.pos = fromFieldLocal(f, [rock.x + rock.r + gap, rock.y, rock.z]);
+  s.ship.quat = lookQuat(sub(c, s.ship.pos), [0, 1, 0]);
+  s.ship.velDir = forwardOf(s.ship);
+  return { s, f, rock };
+}
+
+test("the laser breaks a rock in front of the nose, and broken rocks stop colliding", () => {
+  const { s, rock } = facingRock((r) => r.r > 0.5 && r.r < 1.5);
+  const t = laserTarget(s);
+  assert.ok(t, "rock in the beam");
+  const ev = run(s, { fire: true }, laserTime(t.rock.r) + 0.1);
+  assert.equal(ev.destroyed.length >= 1, true);
+  assert.ok(s.destroyed.size >= 1);
+  assert.equal(s.stats.rocksDestroyed, ev.destroyed.length);
+  void rock;
+  // Fly through where it was: no impact with the broken rock.
+  const gone = ev.destroyed[0].rock;
+  const s2Hits = run(s, { thrust: true }, 0.5).impacts.filter((i) => i.rock.seed === gone.seed);
+  assert.equal(s2Hits.length, 0);
+});
+
+test("the laser overheats and recovers", () => {
+  const s = newGame();
+  run(s, { fire: true }, LASER_HEAT_TIME + 0.1);
+  assert.equal(s.laser.overheated, true);
+  assert.equal(s.laser.firing, false);
+  run(s, { fire: true }, 0.5);
+  assert.equal(s.laser.firing, false, "stays off while hot");
+  run(s, {}, LASER_COOL_TIME);
+  assert.equal(s.laser.overheated, false);
+  assert.equal(s.laser.heat, 0);
+});
+
+test("rocks too massive for the laser don't break", () => {
+  const s = newGame();
+  const f = FIELD_BY_ID["ceres-field"];
+  const giant = rocksNear(f, 1, [0, 0, 0], 9000).find((r) => r.r > LASER_MAX_R);
+  assert.ok(giant);
+  const c = fromFieldLocal(f, [giant.x, giant.y, giant.z]);
+  s.ship.pos = fromFieldLocal(f, [giant.x + giant.r + 5, giant.y, giant.z]);
+  s.ship.quat = lookQuat(sub(c, s.ship.pos), [0, 1, 0]);
+  const ev = run(s, { fire: true }, 3);
+  assert.ok(s.laser.hit === null || s.laser.hit.breakable === false || ev.destroyed.every((d) => d.rock.r <= LASER_MAX_R));
+  assert.ok(!ev.destroyed.some((d) => d.rock.seed === giant.seed));
 });

@@ -296,7 +296,7 @@ export const FIELD_PROFILES = {
   cluster: {
     cap: 120,
     octaves: [
-      { cell: 40, perCell: 1.6, rMin: 0.25, rMax: 4, view: 340 },
+      { cell: 40, perCell: 2.1, rMin: 0.25, rMax: 4, view: 340 },
       { cell: 1500, perCell: 0.5, rMin: 8, rMax: 45, view: 9000 },
     ],
   },
@@ -327,7 +327,7 @@ function buildFields() {
   cluster("ceres-field", "Ceres debris field", "sun", trailing("ceres", 40_000), 14_000);
   cluster("vesta-field", "Vesta debris field", "sun", trailing("vesta", 30_000), 10_000);
   cluster("pallas-field", "Pallas debris field", "sun", trailing("pallas", 30_000), 9_000);
-  for (let i = 0; i < 40; i++) {
+  for (let i = 0; i < 70; i++) {
     const h = (k) => hash01(`belt/${i}/${k}`);
     const r = (2.15 + h("r") * 1.1) * KM_PER_AU;
     const L = h("L") * 2 * Math.PI;
@@ -344,7 +344,7 @@ function buildFields() {
   }
   // Kuiper belt: around Pluto and Charon, plus scattered clusters.
   cluster("pluto-field", "Pluto debris field", "sun", trailing("pluto", 40_000), 12_000);
-  for (let i = 0; i < 12; i++) {
+  for (let i = 0; i < 20; i++) {
     const h = (k) => hash01(`kuiper/${i}/${k}`);
     const r = (32 + h("r") * 16) * KM_PER_AU;
     const L = h("L") * 2 * Math.PI;

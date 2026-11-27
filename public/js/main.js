@@ -9,7 +9,7 @@ import { createAudio } from "./audio.js";
 const AUTOSAVE_MS = 5000;
 const MAX_FRAME_DT = 0.1;
 const MAX_SUBSTEP = 1 / 60;
-const IDLE = { pitch: 0, yaw: 0, roll: 0, thrust: false, brake: false, boost: false, stop: false, align: false };
+const IDLE = { pitch: 0, yaw: 0, roll: 0, thrust: false, brake: false, boost: false, stop: false, align: false, fire: false };
 
 const $ = (id) => document.getElementById(id);
 
@@ -198,7 +198,10 @@ async function boot() {
   // --- loop -----------------------------------------------------------------------------
   let last = performance.now();
   let lastTarget = state.targetId;
-  const noEvents = () => ({ arrived: [], impacts: [] });
+  let wasOverheated = false;
+  let wasHeat = 0;
+  const HEAT_WARN = 0.85;
+  const noEvents = () => ({ arrived: [], impacts: [], destroyed: [] });
 
   function frame(now) {
     requestAnimationFrame(frame);
@@ -215,6 +218,7 @@ async function boot() {
         const e = sim.step(state, simInput, dt / n);
         ev.arrived.push(...e.arrived);
         ev.impacts.push(...e.impacts);
+        ev.destroyed.push(...e.destroyed);
       }
     }
     const look = ctl?.look ?? { yaw: 0, pitch: 0 };
@@ -236,6 +240,13 @@ async function boot() {
     if (state.targetId !== lastTarget) lastTarget = state.targetId; // blip is played in setTarget
     for (const im of ev.impacts) audio.impact(im.speedBefore);
     if (ev.arrived.length) audio.chime();
+    for (const d of ev.destroyed) audio.explode(d.rock.r);
+    const L = state.laser;
+    const beamOn = !paused && !!L.firing;
+    if (!paused && ((L.overheated && !wasOverheated) || (beamOn && L.heat >= HEAT_WARN && wasHeat < HEAT_WARN))) audio.warn();
+    wasOverheated = L.overheated;
+    wasHeat = L.heat;
+    audio.laser({ firing: beamOn, heat: L.heat, onRock: beamOn && !!L.hit });
     audio.update({
       thrust: !!(ctl?.thrust && !ctl?.brake),
       boost: !!ctl?.boost,

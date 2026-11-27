@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { C_KM_S } from "../public/js/data.js";
-import { angleDeg, compareSpeed, distance, duration, speedParts } from "../public/js/format.js";
+import { angleDeg, compareSpeed, distance, duration, range, speedParts } from "../public/js/format.js";
 
 test("compareSpeed picks the largest reference at or below the speed", () => {
   assert.equal(compareSpeed(0), "");
@@ -29,4 +29,10 @@ test("speed and distance formatting", () => {
   assert.equal(duration(90), "1 m 30 s");
   assert.equal(angleDeg(Math.PI / 2), "90°");
   assert.equal(angleDeg(0.1), "5.7°");
+});
+
+test("range reads metres under 1 km and km above", () => {
+  assert.equal(range(0.4567), "457 m");
+  assert.equal(range(3.456), "3.46 km");
+  assert.equal(range(42.34), "42.3 km");
 });

@@ -13,6 +13,7 @@ import { createAsteroids } from "./asteroids.js";
 import { createCameraRig } from "./camera.js";
 import { createDust, createParticles, createPostPass, warpAmount } from "./effects.js";
 import { createEnvironment } from "./env.js";
+import { createLaser } from "./laser.js";
 import { createOrbits } from "./orbits.js";
 import { createPlanets } from "./planets.js";
 import { AdaptiveResolution, PRESETS } from "./quality.js";
@@ -34,7 +35,9 @@ export async function createRenderer(canvas, options = { quality: "auto" }) {
 
   const R = {
     gl, scene, camera, rig, size: { w: 1, h: 1, pr: 1 }, quality: PRESETS.high,
-    sphere: { geometry: new THREE.SphereGeometry(1, 8, 6) }, // shared unit sphere, rebuilt per quality
+    // Shared unit spheres, rebuilt per quality. `near` is a much denser one for bodies that fill the view
+    // (round silhouettes at low altitude); it is built on first use.
+    sphere: { geometry: new THREE.SphereGeometry(1, 8, 6), near: null, nearSeg: [8, 6] },
     light: { dir: new THREE.Vector3(0, 1, 0), color: new THREE.Color(1, 1, 1), radiance: 1, starIndex: 0 },
   };
 
@@ -47,6 +50,7 @@ export async function createRenderer(canvas, options = { quality: "auto" }) {
   scene.add(ship.root);
   const dust = createDust(R);
   const particles = createParticles(R);
+  const laser = createLaser(R, { ship, asteroids, rig });
   const sun = new THREE.DirectionalLight(0xffffff, 1);
   scene.add(sun);
   const env = createEnvironment(R);
@@ -77,6 +81,9 @@ export async function createRenderer(canvas, options = { quality: "auto" }) {
     R.quality = preset;
     R.sphere.geometry.dispose();
     R.sphere.geometry = new THREE.SphereGeometry(1, ...preset.sphereSeg);
+    R.sphere.near?.dispose();
+    R.sphere.near = null;
+    R.sphere.nearSeg = preset.sphereNear;
     for (const target of [composer.renderTarget1, composer.renderTarget2]) {
       if (target.samples !== preset.msaa) { target.samples = preset.msaa; target.dispose(); }
     }
@@ -126,7 +133,7 @@ export async function createRenderer(canvas, options = { quality: "auto" }) {
   applyQuality(stats.quality);
 
   // Compile every program once, up front, so the first planet/ring/rock does not hitch.
-  const warm = [...stars.warm(), ...planets.warm(), ...asteroids.warm(), ...orbits.warm()];
+  const warm = [...stars.warm(), ...planets.warm(), ...asteroids.warm(), ...orbits.warm(), ...laser.warm()];
   const was = warm.map((o) => o.visible);
   warm.forEach((o) => (o.visible = true));
   if (gl.extensions.has("KHR_parallel_shader_compile")) await gl.compileAsync(scene, camera);
@@ -228,6 +235,7 @@ export async function createRenderer(canvas, options = { quality: "auto" }) {
       sun.position.copy(R.light.dir);
       env.update(R.light, now);
       ship.update(frame, rig.eased);
+      laser.update(state, frame);
       handleImpacts(state, frame);
       emitRcs(frame);
       particles.update(dt);

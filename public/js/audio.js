@@ -117,7 +117,33 @@ export function createAudio() {
     lfo.start();
     pad.connect(master);
 
-    g = { master, engine, engLP, oscGain, whoosh, whBP, pad };
+    // Mining laser: a buzzy detuned saw/square pair through a bandpass, plus hissy noise.
+    // Silent until update() opens `laser`; the sizzle only opens while the beam is on a rock.
+    const laser = gain(0);
+    const laserBP = filter("bandpass", 1400, 1.2);
+    const lasOscs = [];
+    for (const [type, mult] of [["sawtooth", 1], ["square", 1.012]]) {
+      const o = ctx.createOscillator();
+      o.type = type;
+      o.frequency.value = 330 * mult;
+      o.connect(laserBP);
+      o.start();
+      lasOscs.push([o, mult]);
+    }
+    const lasHiss = gain(0.5);
+    const lasHP = filter("highpass", 3000);
+    loop(whiteBuf).connect(lasHP);
+    lasHP.connect(lasHiss);
+    lasHiss.connect(laserBP);
+    laserBP.connect(laser);
+    laser.connect(master);
+    const sizzle = gain(0);
+    const sizBP = filter("bandpass", 5200, 0.9);
+    loop(whiteBuf).connect(sizBP);
+    sizBP.connect(sizzle);
+    sizzle.connect(master);
+
+    g = { master, engine, engLP, oscGain, whoosh, whBP, pad, laser, laserBP, lasOscs, sizzle };
   }
 
   function env(node, t, peak, attack, decay) {
@@ -177,6 +203,57 @@ export function createAudio() {
         g.whoosh.gain.setTargetAtTime(0.22 * w, t, 0.2);
         g.whBP.frequency.setTargetAtTime(500 + 3200 * w, t, 0.2);
         g.pad.gain.setTargetAtTime(paused ? 0.01 : 0.02, t, 0.5);
+      });
+    },
+    // Per frame: { firing, heat 0..1, onRock }. Tone pitch rises with heat.
+    laser({ firing, heat = 0, onRock = false }) {
+      if (!g) return;
+      safe(() => {
+        const t = ctx.currentTime;
+        g.laser.gain.setTargetAtTime(firing ? 0.07 : 0, t, firing ? 0.02 : 0.05);
+        g.sizzle.gain.setTargetAtTime(firing && onRock ? 0.05 : 0, t, 0.05);
+        const k = 1 + 0.3 * clamp(heat, 0, 1);
+        for (const [o, mult] of g.lasOscs) o.frequency.setTargetAtTime(330 * mult * k, t, 0.05);
+        g.laserBP.frequency.setTargetAtTime(1400 * k, t, 0.05);
+      });
+    },
+    // Soft double beep: the laser is about to shut off / has shut off.
+    warn() {
+      if (!g) return;
+      safe(() => {
+        const t = ctx.currentTime;
+        tone(880, t, 0.12, 0.05, "sine");
+        tone(880, t + 0.16, 0.12, 0.05, "sine");
+      });
+    },
+    // Rock destroyed: crunchy noise burst + low boom, longer and deeper for bigger rocks.
+    explode(r = 1) {
+      if (!g) return;
+      safe(() => {
+        const t = ctx.currentTime;
+        const s = clamp(Math.log2(1 + Math.max(0, r)) / 3, 0.15, 1); // 0.15 (tiny) .. 1 (5 km)
+        const dur = 0.35 + 0.9 * s;
+        const crunch = ctx.createBufferSource();
+        crunch.buffer = whiteBuf;
+        const bp = filter("bandpass", 2400, 0.6);
+        bp.frequency.exponentialRampToValueAtTime(300, t + dur);
+        const ce = gain(0);
+        env(ce, t, 0.5 * (0.5 + s), 0.003, dur * 0.8);
+        // amplitude chatter gives the crackle
+        const chat = ctx.createOscillator();
+        chat.type = "square";
+        chat.frequency.value = 38 + 30 * (1 - s);
+        const chatG = gain(0.35);
+        chat.connect(chatG);
+        chatG.connect(ce.gain);
+        chat.start(t);
+        chat.stop(t + dur + 0.05);
+        crunch.connect(bp);
+        bp.connect(ce);
+        ce.connect(g.master);
+        crunch.start(t);
+        crunch.stop(t + dur + 0.05);
+        tone(130 - 60 * s, t, dur, 0.9 * (0.4 + 0.6 * s), "sine", 32);
       });
     },
     // Rock impact: noise burst + dropping sine, louder with the speed lost.

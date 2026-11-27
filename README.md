@@ -22,6 +22,7 @@ No build step and no npm dependencies: plain ES modules in `public/`, with Three
 | A / D, ← / → | yaw |
 | ↑ / ↓ | pitch |
 | Q / E | roll |
+| Left mouse / Space (hold) | fire the mining laser (heats up; breaks rocks up to 5 km radius, bigger ones are too massive) |
 | F (hold) | auto-align on the target (steers around planets in the way) |
 | Tab / Shift+Tab | next / previous target, nearest first; or click a row in the nav panel |
 | C | third-person / first-person (cockpit) camera |
@@ -30,7 +31,7 @@ No build step and no npm dependencies: plain ES modules in `public/`, with Three
 | M | mute |
 | \` | FPS and renderer stats |
 
-A gamepad works too (left stick, right stick roll, triggers thrust/brake, A boost).
+A gamepad works too (left stick, right stick roll, triggers thrust/brake, A boost, RB fire, D-pad left/right target).
 
 ## How it works
 

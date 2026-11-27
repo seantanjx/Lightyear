@@ -76,3 +76,9 @@ export function compareSpeed(kmS) {
   else for (const r of REFERENCE_SPEEDS.slice(0, -1)) if (kmS >= r.kmS) ref = r;
   return `≈ ${multiplier(kmS / ref.kmS)}× ${ref.name}`;
 }
+
+// Short range for the laser contact readout: metres under 1 km, else km.
+export function range(km) {
+  if (km < 1) return `${Math.round(km * 1000)} m`;
+  return `${km.toFixed(km < 10 ? 2 : 1)} km`;
+}

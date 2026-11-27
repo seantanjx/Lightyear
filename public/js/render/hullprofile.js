@@ -9,3 +9,8 @@ export function hullRadius(z) {
   }
   return CREW_PROFILE.at(-1)[0];
 }
+
+// Mining-laser emitters, either side of the nose (metres, ship frame, beams leave towards -Z). Placed on the
+// cone at z = -28 (hull radius ~2.0 m there) so they show from the chase camera and sit low and to the side of
+// the first-person canopy view.
+export const LASER_EMITTERS_M = [[-1.9, -0.55, -28.0], [1.9, -0.55, -28.0]];

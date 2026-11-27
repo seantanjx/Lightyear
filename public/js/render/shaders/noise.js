@@ -18,6 +18,19 @@ float vnoise(vec3 x) {
     mix(mix(hash13(i + vec3(0,0,1)), hash13(i + vec3(1,0,1)), f.x), mix(hash13(i + vec3(0,1,1)), hash13(i + vec3(1,1,1)), f.x), f.y),
     f.z);
 }
+// 3D gradient (Perlin-style) noise, std ~0.2 like vnoise()-0.5 (peaks reach ~0.8).
+// Gradients come from hash33, so there is no sin() and the result is identical on every GPU.
+float gnoise(vec3 x) {
+  vec3 i = floor(x), f = fract(x);
+  vec3 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+  #define GRAD(o) dot(hash33(i + o) * 2.0 - 1.0, f - o)
+  float r = 1.05 * mix(
+    mix(mix(GRAD(vec3(0,0,0)), GRAD(vec3(1,0,0)), u.x), mix(GRAD(vec3(0,1,0)), GRAD(vec3(1,1,0)), u.x), u.y),
+    mix(mix(GRAD(vec3(0,0,1)), GRAD(vec3(1,0,1)), u.x), mix(GRAD(vec3(0,1,1)), GRAD(vec3(1,1,1)), u.x), u.y),
+    u.z);
+  #undef GRAD
+  return r;
+}
 // Per-octave rotation decorrelates the lattice so value noise shows no axis-aligned blockiness.
 const mat3 OCT = mat3(0.00, 0.80, 0.60, -0.80, 0.36, -0.48, -0.60, -0.48, 0.64);
 // Fixed-octave fbm, 0..1.

@@ -172,9 +172,13 @@ export function rocksNear(field, oi, q, radius, out = []) {
   return out;
 }
 
+// Stable identity of a rock (its seed is a per-cell hash, unique in practice).
+export const rockKey = (field, rock) => `${field.id}:${rock.seed}`;
+
 // Earliest collision of a sphere of radius `pad` moving from p0 to p1 (field-local) with any
-// rock. Returns null or { t (0..1 along the segment), rock, normal (field-local, unit) }.
-export function sweep(field, p0, p1, pad) {
+// rock. Rocks whose rockKey is in `skip` (destroyed ones) are ignored.
+// Returns null or { t (0..1 along the segment), rock, normal (field-local, unit) }.
+export function sweep(field, p0, p1, pad, skip = null) {
   const d = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
   const dd = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
   let best = null;
@@ -188,6 +192,7 @@ export function sweep(field, p0, p1, pad) {
       tmp.length = 0;
       cellRocks(field, oi, ix, iy, iz, tmp);
       for (const rock of tmp) {
+        if (skip?.size && skip.has(rockKey(field, rock))) continue;
         const R = rock.r + pad;
         const m = [p0[0] - rock.x, p0[1] - rock.y, p0[2] - rock.z];
         const c = m[0] * m[0] + m[1] * m[1] + m[2] * m[2] - R * R;

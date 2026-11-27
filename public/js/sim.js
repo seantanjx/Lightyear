@@ -18,7 +18,7 @@
 
 import { add, dot, FORWARD, len, norm, qaxis, qconj, qfromTo, qmul, qnorm, qrot, scale, sub, UP } from "./vec.js";
 import { BODIES, BODY_BY_ID, eclToWorld, FIELDS, STAR_LIST } from "./data.js";
-import { dirFromFieldLocal, fieldCap, fieldDistance, fromFieldLocal, maxRockRadius, sweep, toFieldLocal } from "./asteroids.js";
+import { dirFromFieldLocal, fieldCap, fieldDistance, fromFieldLocal, maxRockRadius, rockKey, sweep, toFieldLocal } from "./asteroids.js";
 
 export const SCHEMA_VERSION = 2;
 
@@ -46,6 +46,17 @@ export const SHIP_RADIUS = 0.035; // km (a ~60 m ship)
 export const IMPACT_KEEP = 0.3; // fraction of speed kept after hitting a rock
 export const IMPACT_COOLDOWN = 0.6; // s: grazing the same rock doesn't stack penalties
 const MAX_ROCK = Math.max(...FIELDS.map(maxRockRadius)); // collision search margin
+
+// Mining laser: a hitscan beam from the nose. Continuous fire builds heat; at full heat it
+// shuts off until it has cooled to LASER_RESUME. A rock takes laserTime(r) seconds of beam to
+// break up (progress is kept while it stays the target), so pebbles pop and km-sized rocks
+// need a burst or two. Rocks above LASER_MAX_R (the giants) are too massive to break.
+export const LASER_RANGE = 60; // km
+export const LASER_HEAT_TIME = 4; // s of continuous fire from cold to overheat
+export const LASER_COOL_TIME = 2.5; // s from full heat to cold
+export const LASER_RESUME = 0.35; // heat level at which an overheated laser comes back
+export const LASER_MAX_R = 5; // km
+export const laserTime = (r) => 0.25 + 0.3 * r * r; // s
 
 // --- geometry --------------------------------------------------------------------
 
@@ -156,8 +167,18 @@ export function newGame() {
     ship: newShip("sun", pos, quat),
     targetId: "moon",
     visited: new Set(["earth"]),
-    stats: { distanceKm: 0, playSeconds: 0, impacts: 0 },
+    stats: { distanceKm: 0, playSeconds: 0, impacts: 0, rocksDestroyed: 0 },
     settings: { camera: "third" },
+    ...sessionState(),
+  };
+}
+
+// Per-session state that is not saved: destroyed rocks (fields are deterministic, so they
+// reform on reload, like drifting debris) and the laser.
+function sessionState() {
+  return {
+    destroyed: new Set(),
+    laser: { firing: false, heat: 0, overheated: false, hit: null, progress: 0, targetKey: null },
   };
 }
 
@@ -203,11 +224,13 @@ const clamp1 = (v) => Math.max(-1, Math.min(1, v || 0));
 
 // Advance the simulation by dt seconds.
 // input: { pitch, yaw, roll } in -1..1 (pitch + = nose up, yaw + = nose right, roll + = right
-// wing down), and booleans { thrust, brake, boost, stop, align }.
-// Returns { arrived: [body], impacts: [{ field, rock, speedBefore, speedAfter }] }.
+// wing down), and booleans { thrust, brake, boost, stop, align, fire }.
+// Returns { arrived: [body], impacts: [{ field, rock, speedBefore, speedAfter }],
+//           destroyed: [{ field, rock }] }.
 export function step(state, input, dt, bodies = BODIES) {
   const ship = state.ship;
-  const events = { arrived: [], impacts: [] };
+  const events = { arrived: [], impacts: [], destroyed: [] };
+  if (!state.destroyed) Object.assign(state, sessionState());
 
   // --- attitude
   let pitch = clamp1(input.pitch);
@@ -252,7 +275,7 @@ export function step(state, input, dt, bodies = BODIES) {
   ship.field = null;
   for (const { field, distance } of fieldsNear(ship, ship.speed * dt + MAX_ROCK + SHIP_RADIUS)) {
     if (distance < 0) ship.field = ship.field ?? field.id;
-    const hit = sweep(field, toFieldLocal(field, p0), toFieldLocal(field, p1), SHIP_RADIUS);
+    const hit = sweep(field, toFieldLocal(field, p0), toFieldLocal(field, p1), SHIP_RADIUS, state.destroyed);
     if (!hit) continue;
     const { rock, normal } = hit;
     const n = dirFromFieldLocal(field, normal);
@@ -298,7 +321,55 @@ export function step(state, input, dt, bodies = BODIES) {
     }
   }
   rebase(ship);
+  fireLaser(state, !!input.fire, dt, events);
   return events;
+}
+
+// First rock along the nose within LASER_RANGE, or null:
+// { field, rock, key, dist (km), point (world, ship-relative) }.
+export function laserTarget(state) {
+  const ship = state.ship;
+  const fwd = forwardOf(ship);
+  const end = add(ship.pos, scale(fwd, LASER_RANGE));
+  let best = null;
+  for (const { field } of fieldsNear(ship, LASER_RANGE + MAX_ROCK)) {
+    const hit = sweep(field, toFieldLocal(field, ship.pos), toFieldLocal(field, end), 0, state.destroyed);
+    if (hit && (!best || hit.t < best.t)) best = { ...hit, field };
+  }
+  if (!best) return null;
+  const dist = best.t * LASER_RANGE;
+  return { field: best.field, rock: best.rock, key: rockKey(best.field, best.rock), dist, point: scale(fwd, dist) };
+}
+
+function fireLaser(state, trigger, dt, events) {
+  const L = state.laser;
+  if (L.overheated && L.heat <= LASER_RESUME) L.overheated = false;
+  L.firing = trigger && !L.overheated;
+  if (!L.firing) {
+    L.heat = Math.max(0, L.heat - dt / LASER_COOL_TIME);
+    L.hit = null;
+    return;
+  }
+  L.heat = Math.min(1, L.heat + dt / LASER_HEAT_TIME);
+  if (L.heat >= 1) L.overheated = true;
+  const hit = laserTarget(state);
+  L.hit = hit;
+  if (!hit) return;
+  hit.breakable = hit.rock.r <= LASER_MAX_R;
+  if (hit.key !== L.targetKey) {
+    L.targetKey = hit.key;
+    L.progress = 0;
+  }
+  if (!hit.breakable) return;
+  L.progress += dt / laserTime(hit.rock.r);
+  if (L.progress >= 1) {
+    state.destroyed.add(hit.key);
+    state.stats.rocksDestroyed = (state.stats.rocksDestroyed ?? 0) + 1;
+    events.destroyed.push({ field: hit.field, rock: hit.rock });
+    L.progress = 0;
+    L.targetKey = null;
+    L.hit = null;
+  }
 }
 
 // --- saves -----------------------------------------------------------------------
@@ -311,7 +382,10 @@ export function toSave(state) {
     ship: { sys, pos: [...pos], quat: [...quat], speed },
     target_id: state.targetId,
     visited: [...state.visited],
-    stats: { distance_km: state.stats.distanceKm, play_seconds: state.stats.playSeconds, impacts: state.stats.impacts ?? 0 },
+    stats: {
+      distance_km: state.stats.distanceKm, play_seconds: state.stats.playSeconds,
+      impacts: state.stats.impacts ?? 0, rocks_destroyed: state.stats.rocksDestroyed ?? 0,
+    },
     settings: { camera: state.settings?.camera === "first" ? "first" : "third" },
   };
 }
@@ -327,6 +401,7 @@ function commonFromSave(save, fresh) {
       distanceKm: finite(save.stats?.distance_km, 0),
       playSeconds: finite(save.stats?.play_seconds, 0),
       impacts: finite(save.stats?.impacts, 0),
+      rocksDestroyed: finite(save.stats?.rocks_destroyed, 0),
     },
   };
 }
@@ -357,7 +432,7 @@ export function migrateV1(save) {
   const h = finite(s.heading, 0);
   const quat = lookQuat(eclToWorld([Math.cos(h), Math.sin(h), 0]), [0, 1, 0]);
   const ship = newShip(best.sys, add(best.local, off), quat, Math.max(0, finite(s.speed, 0)));
-  return { ...fresh, ...common, ship };
+  return { ...fresh, ...common, ship, ...sessionState() };
 }
 
 // Rebuild state from a save, tolerating missing or junk fields (falls back to a new game's).
@@ -377,6 +452,7 @@ export function fromSave(save) {
     ship,
     ...commonFromSave(save, fresh),
     settings: { camera: save.settings?.camera === "first" ? "first" : "third" },
+    ...sessionState(),
   };
 }
 

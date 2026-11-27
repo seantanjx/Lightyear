@@ -24,6 +24,7 @@ export const CONTROLS = [
   ["A D · ← →", "yaw"],
   ["↑ ↓", "pitch (↑ nose up)"],
   ["Q E", "roll"],
+  ["LMB / Space (hold)", "fire mining laser"],
   ["F (hold)", "auto-align on target"],
   ["Tab / ⇧Tab", "next / previous target"],
   ["Right-drag / Alt", "free look"],
@@ -34,7 +35,7 @@ export const CONTROLS = [
   ["M", "mute"],
   ["`", "fps / stats"],
   ["Esc", "pause"],
-  ["Gamepad", "sticks, RT/LT, A B X Y, LB/RB"],
+  ["Gamepad", "sticks, RT/LT, A B X Y, RB fire, D-pad ◀ ▶ target"],
 ];
 
 const $ = (id) => document.getElementById(id);
@@ -62,6 +63,7 @@ export function createHud({ overlay, actions, onSetting }) {
   let hidden = false;
   let arrivalTimer = 0;
   let flashTimer = 0;
+  let pings = []; // { t0, n } rock-destroyed pings near the reticle
   const cache = new Map(); // element -> last text, to skip redundant DOM writes
 
   function resize() {
@@ -308,6 +310,83 @@ export function createHud({ overlay, actions, onSetting }) {
     ctx.stroke();
   }
 
+  const DANGER = "#ff8d8d";
+  const PING_S = 1.3;
+
+  // Laser HUD around the nose reticle: heat bar, lock ring with progress, contact distance,
+  // and "+1 rock" pings. Falls back to screen centre if the nose is off-screen.
+  function drawLaser(state, nose, now) {
+    const L = state.laser;
+    if (!L) return;
+    const on = nose.onScreen && !nose.behind;
+    const cx = on ? nose.x : W / 2;
+    const cy = on ? nose.y : H / 2;
+    ctx.textBaseline = "alphabetic";
+    ctx.textAlign = "left";
+
+    const hit = L.firing ? L.hit : null;
+    if (hit) {
+      const R = 26;
+      const color = hit.breakable ? ACCENT : DANGER;
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = "rgba(2,5,12,0.55)";
+      ctx.beginPath();
+      ctx.arc(cx, cy, R, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = color;
+      ctx.beginPath();
+      if (hit.breakable) {
+        const p = clamp(L.progress, 0, 1);
+        ctx.arc(cx, cy, R, -Math.PI / 2, -Math.PI / 2 + p * Math.PI * 2);
+      } else {
+        ctx.setLineDash([6, 6]);
+        ctx.arc(cx, cy, R, 0, Math.PI * 2);
+      }
+      ctx.stroke();
+      ctx.setLineDash([]);
+      const tx = cx + R + 10;
+      textWithHalo(fmt.range(hit.dist), tx, cy - 2, `600 12px ${MONO}`, INK);
+      const sub = hit.breakable ? `mining ${Math.round(clamp(L.progress, 0, 1) * 100)}%` : "TOO MASSIVE";
+      textWithHalo(sub, tx, cy + 13, `700 11px ${MONO}`, color);
+    }
+
+    // Heat bar under the reticle.
+    if (L.heat > 0.01 || L.overheated) {
+      const w = 84;
+      const h = 5;
+      const x = cx - w / 2;
+      const y = cy + 40;
+      const color = L.overheated ? DANGER : L.heat > 0.7 ? WARN : ACCENT;
+      ctx.fillStyle = "rgba(2,5,12,0.6)";
+      ctx.fillRect(x - 1, y - 1, w + 2, h + 2);
+      ctx.fillStyle = "rgba(255,255,255,0.12)";
+      ctx.fillRect(x, y, w, h);
+      ctx.fillStyle = color;
+      ctx.fillRect(x, y, w * clamp(L.heat, 0, 1), h);
+      ctx.fillStyle = "rgba(255,255,255,0.55)";
+      ctx.fillRect(x + w * 0.35 - 0.5, y - 2, 1, h + 4); // resume threshold
+      ctx.textAlign = "center";
+      if (L.overheated) {
+        const blink = 0.65 + 0.35 * Math.sin(now * 10);
+        ctx.globalAlpha = blink;
+        textWithHalo("OVERHEAT", cx, y + 19, `700 12px ${MONO}`, DANGER);
+        ctx.globalAlpha = 1;
+      } else {
+        textWithHalo("LASER", cx, y + 19, `600 11px ${MONO}`, "rgba(190,205,225,0.8)");
+      }
+      ctx.textAlign = "left";
+    }
+
+    // Destroy pings.
+    pings = pings.filter((p) => now - p.t0 < PING_S);
+    for (const p of pings) {
+      const a = (now - p.t0) / PING_S;
+      ctx.globalAlpha = 1 - a * a;
+      textWithHalo("+1 rock", cx + 24, cy - 24 - 22 * a - p.slot * 14, `700 13px ${MONO}`, "#8dffb0");
+    }
+    ctx.globalAlpha = 1;
+  }
+
   function drawOverlay(state, near, renderer, extra) {
     ctx.clearRect(0, 0, W, H);
     if (hidden) return;
@@ -331,6 +410,17 @@ export function createHud({ overlay, actions, onSetting }) {
       if (!p.onScreen || p.behind) continue;
       const half = clamp((e.b.radius / Math.max(e.dist + e.b.radius, 1)) * focal + 6, 8, 70);
       items.push({ b: e.b, p, half, entry: e, isTarget: false });
+    }
+
+    // While mining, the lock ring and heat bar own the space around the nose: drop
+    // non-target markers there instead of piling labels onto the ring.
+    if (state.laser?.firing || state.laser?.hit) {
+      const f = forwardOf(ship);
+      const nose = renderer.project([f[0] * 1e9, f[1] * 1e9, f[2] * 1e9]);
+      for (let i = items.length - 1; i >= 0; i--) {
+        if (!items[i].isTarget && Math.hypot(items[i].p.x - nose.x, items[i].p.y - nose.y) < 110) items.splice(i, 1);
+      }
+      placed.push({ x: nose.x - 110, y: nose.y - 60, w: 220, h: 120 });
     }
 
     // Keep labels off every bracket, then place them (target first).
@@ -419,6 +509,7 @@ export function createHud({ overlay, actions, onSetting }) {
         ctx.stroke();
       }
     }
+    drawLaser(state, nose, extra.now);
     if (extra.locked) {
       const R = 70;
       ctx.strokeStyle = "rgba(120,230,255,0.12)";
@@ -509,7 +600,8 @@ export function createHud({ overlay, actions, onSetting }) {
     setText(
       $("n-stats"),
       `${state.visited.size} / ${BODIES.length} visited · ${fmt.distance(state.stats.distanceKm)} flown\n` +
-        `${fmt.duration(state.stats.playSeconds)} played · ${state.stats.impacts ?? 0} impacts`,
+        `${fmt.duration(state.stats.playSeconds)} played · ${state.stats.impacts ?? 0} impacts\n` +
+        `${state.stats.rocksDestroyed ?? 0} ${(state.stats.rocksDestroyed ?? 0) === 1 ? "rock" : "rocks"} destroyed`,
     );
     $("n-stats").style.whiteSpace = "pre-line";
     setText($("n-save"), extra.saveStatus);
@@ -529,6 +621,10 @@ export function createHud({ overlay, actions, onSetting }) {
       flashImpact();
     }
     for (const b of ev.arrived) showArrival(b, state);
+    for (const _ of ev.destroyed ?? []) {
+      const live = pings.filter((p) => extra.now - p.t0 < 0.3).length;
+      pings.push({ t0: extra.now, slot: Math.min(live, 3) });
+    }
     const f = state.ship.field;
     if (f && !prevField) {
       const field = FIELD_BY_ID[f];
@@ -570,6 +666,7 @@ export function createHud({ overlay, actions, onSetting }) {
     hideArrival: () => ($("arrival").hidden = true),
     resetTransient() {
       prevField = null;
+      pings = [];
       nearKey = "";
       $("arrival").hidden = true;
       $("toasts").replaceChildren();

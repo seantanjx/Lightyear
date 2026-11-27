@@ -11,8 +11,11 @@ import { fromFieldLocal, profileOf, rocksNear, toFieldLocal } from "../asteroids
 import { canvasTexture, fbm3, makeNoise3, normalFromHeight, rng } from "./util.js";
 
 const VARIANTS = 6;
+const HEAT_V = 1 << 20;
 const REQUERY = 0.25;     // fraction of view radius
 const QUERY_SCALE = 1.3;  // query radius = view * this
+const heatU = { uHeatP: { value: new THREE.Vector3() }, uHeatR: { value: 1 } }; // contact point (view space) and rock radius
+const ZERO = new THREE.Matrix4().makeScale(0, 0, 0); // hides an instance (destroyed rock)
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _p = new THREE.Vector3(), _s = new THREE.Vector3(), _c = new THREE.Color();
 
 // One rock shape: displaced icosahedron with smooth normals (computed after welding so there
@@ -82,21 +85,97 @@ export function createAsteroids(R) {
   const timeU = { value: 0 };
   const pools = new Map();
 
-  function makeMaterial(view) {
+  // state.destroyed holds keys `${field.id}:${seed}`; mirrored as field id -> Set(seed) so filtering a
+  // few thousand rocks does not build a few thousand strings. Re-synced when the set changes.
+  const deadSeeds = new Map();
+  let deadSource = null, deadSize = -1;
+  function syncDead(set) {
+    if (!set || (set === deadSource && set.size === deadSize)) return;
+    deadSource = set; deadSize = set.size;
+    deadSeeds.clear();
+    for (const key of set) {
+      const c = key.lastIndexOf(":");
+      const id = key.slice(0, c);
+      if (!deadSeeds.has(id)) deadSeeds.set(id, new Set());
+      deadSeeds.get(id).add(+key.slice(c + 1));
+    }
+  }
+
+  // Hide one rock immediately (it was just destroyed); later queries filter it via deadSeeds.
+  function hide(field, seed) {
+    if (!deadSeeds.has(field.id)) deadSeeds.set(field.id, new Set());
+    deadSeeds.get(field.id).add(seed);
+    for (const pool of pools.values()) {
+      if (pool.field !== field) continue;
+      const loc = pool.index.get(seed);
+      if (loc === undefined) continue;
+      const mesh = pool.meshes[Math.floor(loc / HEAT_V)];
+      mesh.setMatrixAt(loc % HEAT_V, ZERO);
+      mesh.instanceMatrix.needsUpdate = true;
+      pool.index.delete(seed);
+    }
+  }
+
+  // Laser heating: the targeted rock glows with progress and cools after the beam leaves it.
+  const heats = new Map(); // key -> 0..1
+  function updateHeat(state, dt) {
+    const L = state.laser;
+    const want = L?.firing && L.hit?.breakable ? L.hit.key : null;
+    if (want) {
+      // Contact point in view space so the glow centres on the beam; fragments (no contact) set uHeatR huge.
+      const off = R.rig.camOff, p = L.hit.point;
+      heatU.uHeatP.value.set(p[0] - off.x, p[1] - off.y, p[2] - off.z).applyMatrix4(R.camera.matrixWorldInverse);
+      heatU.uHeatR.value = L.hit.rock.r;
+    }
+    if (want && !heats.has(want)) heats.set(want, 0);
+    for (const [key, v0] of heats) {
+      let v = v0;
+      if (key === want) v += (Math.min(1, Math.max(0.05, L.progress * 1.05)) - v) * Math.min(1, dt * 8);
+      else v -= dt * 0.9;
+      const dead = v <= 0 || state.destroyed?.has(key);
+      const c = key.lastIndexOf(":");
+      const id = key.slice(0, c), seed = +key.slice(c + 1);
+      for (const pool of pools.values()) {
+        if (pool.field.id !== id) continue;
+        const loc = pool.index.get(seed);
+        if (loc === undefined) continue;
+        const attr = pool.meshes[Math.floor(loc / HEAT_V)].geometry.attributes.aHeat;
+        attr.array[loc % HEAT_V] = dead ? 0 : v;
+        attr.needsUpdate = true;
+      }
+      if (dead) heats.delete(key); else heats.set(key, v);
+    }
+  }
+
+  function makeMaterial(view, hu = heatU) {
     const fade = { value: view };
     const mat = new THREE.MeshStandardMaterial({ map: tex.map, normalMap: tex.normalMap, normalScale: new THREE.Vector2(1.1, 1.1), roughness: 0.95, metalness: 0 });
     mat.userData.fade = fade;
-    mat.customProgramCacheKey = () => "rock-fade-spin";
+    mat.customProgramCacheKey = () => "rock-fade-spin-heat";
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uFade = fade;
       shader.uniforms.uTime = timeU;
+      shader.uniforms.uHeatP = hu.uHeatP; shader.uniforms.uHeatR = hu.uHeatR;
+      // aHeat (0..1, per instance): the mining laser heats the targeted rock to an orange glow.
+      shader.fragmentShader = shader.fragmentShader
+        .replace("#include <common>", "#include <common>\nvarying float vHeat;\nuniform vec3 uHeatP;\nuniform float uHeatR;")
+        .replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
+          if (vHeat > 0.002) {
+            float cr = 1.0 - clamp(texture2D(map, vMapUv).r * 1.25, 0.0, 1.0);          // darker pits glow first
+            float k = pow(vHeat, 2.2);
+            float dc = length(-vViewPosition - uHeatP) / max(uHeatR, 1e-4);              // distance from the beam contact, in radii
+            float near = uHeatR > 0.0 && uHeatR < 1e5 ? 0.25 + 0.75 * exp(-dc * dc * 1.1) : 1.0;
+            vec3 hot = mix(vec3(1.0, 0.20, 0.03), vec3(1.0, 0.65, 0.28), smoothstep(0.6, 1.0, vHeat));
+            totalEmissiveRadiance += hot * k * near * (0.5 + 2.6 * cr) * 1.6;
+          }`);
       shader.vertexShader = shader.vertexShader
-        .replace("#include <common>", "#include <common>\nuniform float uFade, uTime;\nattribute float aSpin;")
+        .replace("#include <common>", "#include <common>\nuniform float uFade, uTime;\nattribute float aSpin;\nattribute float aHeat;\nvarying float vHeat;")
         .replace("#include <beginnormal_vertex>", `#include <beginnormal_vertex>
           float sa = uTime * aSpin; float cs = cos(sa), sn = sin(sa);
           mat3 spinM = mat3(cs, 0.0, -sn, 0.0, 1.0, 0.0, sn, 0.0, cs);
           objectNormal = spinM * objectNormal;`)
         .replace("#include <begin_vertex>", `#include <begin_vertex>
+          vHeat = aHeat;
           transformed = spinM * transformed;
           vec4 ic = modelViewMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
           transformed *= 1.0 - smoothstep(uFade * 0.72, uFade, length(ic.xyz));`);
@@ -118,6 +197,7 @@ export function createAsteroids(R) {
       const spin = new THREE.InstancedBufferAttribute(new Float32Array(cap), 1);
       spin.setUsage(THREE.DynamicDrawUsage);
       g.setAttribute("aSpin", spin);
+      g.setAttribute("aHeat", new THREE.InstancedBufferAttribute(new Float32Array(cap), 1).setUsage(THREE.DynamicDrawUsage));
       const mesh = new THREE.InstancedMesh(g, mat, cap);
       mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       mesh.setColorAt(0, _c.set(1, 1, 1));
@@ -127,7 +207,8 @@ export function createAsteroids(R) {
       group.add(mesh);
       meshes.push(mesh);
     }
-    return { field, oi, oct, meshes, cap, anchor: null, ring: field.shape === "ring", mat, pending: false };
+    // index: rock seed -> variant * 2^20 + instance, so a rock can be hidden or heated without a search.
+    return { field, oi, oct, meshes, cap, anchor: null, ring: field.shape === "ring", mat, pending: false, index: new Map() };
   }
 
   // Queries run in a worker (see rockworker.js); the pool keeps showing its current rocks
@@ -165,12 +246,17 @@ export function createAsteroids(R) {
     pool.pending = false;
     const [bx, by, bz] = field.basis;
     const counts = new Array(VARIANTS).fill(0);
+    const dead = deadSeeds.get(field.id); // destroyed rocks (the worker cannot see state.destroyed)
+    pool.index.clear();
     for (let k = 0; k < rocks.length; k += 5) {
       const rock = { x: rocks[k], y: rocks[k + 1], z: rocks[k + 2], r: rocks[k + 3], seed: rocks[k + 4] };
+      if (dead && dead.has(rock.seed)) continue;
       const v = rock.seed % VARIANTS;
       const i = counts[v];
       if (i >= cap) continue;
       counts[v]++;
+      pool.index.set(rock.seed, v * HEAT_V + i);
+      meshes[v].geometry.attributes.aHeat.array[i] = 0;
       const rnd = rng(rock.seed);
       const dx = rock.x - q[0], dy = rock.y - q[1], dz = rock.z - q[2];
       _p.set(dx * bx[0] + dy * by[0] + dz * bz[0], dx * bx[1] + dy * by[1] + dz * bz[1], dx * bx[2] + dy * by[2] + dz * bz[2]);
@@ -191,6 +277,7 @@ export function createAsteroids(R) {
       m.instanceMatrix.needsUpdate = true;
       m.instanceColor.needsUpdate = true;
       m.geometry.attributes.aSpin.needsUpdate = true;
+      m.geometry.attributes.aHeat.needsUpdate = true;
     });
     pool.anchor = q;
   }
@@ -213,9 +300,14 @@ export function createAsteroids(R) {
       pools.set("warm", pool);
       return pool.meshes;
     },
+    // Rock shapes and material for loose fragments (laser.js), no distance fade.
+    kit: { geos: geos[2], makeMaterial: () => makeMaterial(1e12, { uHeatP: { value: new THREE.Vector3() }, uHeatR: { value: 1e6 } }) },
+    hide,
     update(state, frame) {
       const ship = state.ship;
       timeU.value = frame.time % 600;
+      syncDead(state.destroyed);
+      updateHeat(state, Math.min(frame.dt || 1 / 60, 0.1));
       const near = fieldsNear(ship, 9500);
       const live = new Set();
       for (const { field, distance } of near) {

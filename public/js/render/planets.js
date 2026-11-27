@@ -120,6 +120,17 @@ export function createPlanets(R) {
     return v;
   }
 
+  // Bodies that fill the view get the dense sphere so the horizon stays round; hysteresis avoids flapping.
+  function nearSphere() {
+    return R.sphere.near ??= new THREE.SphereGeometry(1, ...R.sphere.nearSeg);
+  }
+  function setGeometry(v, near) {
+    v.near = near;
+    const g = near ? nearSphere() : R.sphere.geometry;
+    if (v.mesh.geometry !== g) v.mesh.geometry = g;
+    if (v.atmoMesh && v.atmoMesh.geometry !== g) v.atmoMesh.geometry = g;
+  }
+
   // Body orientation: +Y is the spin pole. Tidally locked moons (rotationHours 0) face their parent.
   function orient(v, frame) {
     const b = v.b;
@@ -163,10 +174,7 @@ export function createPlanets(R) {
       return out.filter(Boolean);
     },
     setQuality() {
-      for (const v of views.values()) {
-        v.mesh.geometry = R.sphere.geometry;
-        if (v.atmoMesh) v.atmoMesh.geometry = R.sphere.geometry;
-      }
+      for (const v of views.values()) setGeometry(v, false);
     },
     update(state, frame) {
       const ship = state.ship;
@@ -193,6 +201,8 @@ export function createPlanets(R) {
           v.sunU.value.set(tint(b.sys).r, tint(b.sys).g, tint(b.sys).b).multiplyScalar(radiance);
           if (apx >= 1) {
             orient(v, frame);
+            if (apx > (v.near ? 300 : 450) !== !!v.near) setGeometry(v, !v.near);
+            else if (v.mesh.geometry !== (v.near ? R.sphere.near : R.sphere.geometry)) setGeometry(v, v.near);
             v.mesh.position.copy(_p);
             v.mesh.scale.setScalar(b.radius * k);
             v.mesh.visible = true;

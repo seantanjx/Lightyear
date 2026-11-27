@@ -40,6 +40,11 @@ export function createCameraRig(camera) {
       shake = Math.max(shake, clamp(speedBefore / 60, 0.15, 1) * 2.2);
     },
 
+    // Small shake from something nearby (rock destruction); amount 0..1.
+    bump(amount) {
+      shake = Math.max(shake, clamp(amount, 0, 1) * 1.1);
+    },
+
     update(state, frame, aspect) {
       const dt = Math.min(frame.dt || 1 / 60, 0.1);
       const ship = state.ship;

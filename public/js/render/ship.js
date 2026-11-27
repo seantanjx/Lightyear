@@ -4,7 +4,7 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { createCockpit } from "./cockpit.js";
-import { CREW_PROFILE, hullRadius } from "./hullprofile.js";
+import { CREW_PROFILE, LASER_EMITTERS_M, hullRadius } from "./hullprofile.js";
 import { PLUME_FRAG, PLUME_VERT } from "./shaders/plume.js";
 import { canvasTexture, makeNoise3, normalFromHeight, rng } from "./util.js";
 
@@ -185,6 +185,16 @@ export function createShip(R) {
     const i = add(innerGeo, glowMat); i.position.set(x, y, 0);
   }
 
+  // Mining-laser emitters: a dark collar and a glowing lens either side of the nose. The lens colour follows
+  // laser heat (setLaserHeat): dull when cold, red-orange when hot.
+  const lensMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.05, 0.07, 0.09), side: THREE.DoubleSide });
+  const collarGeo = new THREE.CylinderGeometry(0.2, 0.3, 0.85, 14, 1, true).rotateX(Math.PI / 2);
+  const lensGeo = new THREE.CircleGeometry(0.2, 14).rotateY(Math.PI).translate(0, 0, -0.43);
+  for (const [x, y, z] of LASER_EMITTERS_M) {
+    const c = add(collarGeo, darkMetal); c.position.set(x, y, z + 0.12);
+    const l = add(lensGeo, lensMat); l.position.set(x, y, z + 0.12);
+  }
+
   // RCS quads (merged): housing + four nozzles each.
   const rcsParts = [], rcs = [];
   for (const [zq, rq] of [[-13.6, 3.3], [24.0, 4.75]]) {
@@ -261,6 +271,11 @@ export function createShip(R) {
     // Ship-local (metres) -> ship-relative world (km), for effects spawned on the hull.
     hullToWorld(v, out) { return out.set(v[0], v[1], v[2]).multiplyScalar(M).applyQuaternion(root.quaternion); },
     flash() { flash = 1; },
+    setLaserHeat(heat, firing) {
+      const h = Math.min(1, Math.max(0, heat));
+      const k = h * h;
+      lensMat.color.setRGB(0.05 + 3.2 * k + (firing ? 0.5 : 0), 0.07 + 0.7 * k * k + (firing ? 1.2 : 0), 0.09 + 0.05 * k + (firing ? 1.6 : 0));
+    },
     update(frame, eased) {
       const dt = Math.min(frame.dt || 1 / 60, 0.1);
       root.quaternion.copy(R.rig.shipQ);
