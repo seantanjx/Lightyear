@@ -1,6 +1,7 @@
 // Lightyear 3D renderer. See the contract for the public API; internals are split by subject:
 //   camera.js rig/FOV/shake · sky.js Milky Way + stars · stars.js catalogue stars + main light
-//   planets.js bodies/atmospheres/rings · asteroids.js instanced fields · ship.js + cockpit.js
+//   planets.js bodies/atmospheres/rings · landscape.js landable terrain (quadtree tiles, terrainworker.js) ·
+//   hoverfx.js landing gear/thrust/dust state · asteroids.js instanced fields · ship.js + cockpit.js
 //   effects.js dust/particles/post · orbits.js · env.js IBL · quality.js presets + adaptive res
 import * as THREE from "three";
 import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
@@ -13,6 +14,8 @@ import { createAsteroids } from "./asteroids.js";
 import { createCameraRig } from "./camera.js";
 import { createDust, createParticles, createPostPass, warpAmount } from "./effects.js";
 import { createEnvironment } from "./env.js";
+import { createHoverFx } from "./hoverfx.js";
+import { createLandscape } from "./landscape.js";
 import { createLaser } from "./laser.js";
 import { createOrbits } from "./orbits.js";
 import { createPlanets } from "./planets.js";
@@ -28,6 +31,10 @@ export async function createRenderer(canvas, options = { quality: "auto" }) {
   gl.toneMapping = THREE.ACESFilmicToneMapping;
   gl.toneMappingExposure = 0.62; // three's ACES pre-scales by 1/0.6; this keeps linear 1.0 near display white
   gl.info.autoReset = false;
+  // Shadows: only the ship casts one, onto the terrain, in low hover. The map is refreshed by hand (see frame()).
+  gl.shadowMap.enabled = true;
+  gl.shadowMap.type = THREE.PCFSoftShadowMap;
+  gl.shadowMap.autoUpdate = false;
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(65, 16 / 9, 0.0005, 1e10);
@@ -44,15 +51,25 @@ export async function createRenderer(canvas, options = { quality: "auto" }) {
   const sky = createSky(R);
   const stars = createStars(R);
   const planets = createPlanets(R);
+  const landscape = createLandscape(R);
+  R.landscape = landscape;
   const orbits = createOrbits(R);
   const asteroids = createAsteroids(R);
   const ship = createShip(R);
   scene.add(ship.root);
   const dust = createDust(R);
+  const hoverfx = createHoverFx(R);
   const particles = createParticles(R);
   const laser = createLaser(R, { ship, asteroids, rig });
   const sun = new THREE.DirectionalLight(0xffffff, 1);
   scene.add(sun);
+  // Tight ortho shadow frustum (~240 m) around the ship, which sits at the origin; the light is 1 km out along the sun direction.
+  sun.castShadow = true;
+  Object.assign(sun.shadow.camera, { left: -0.12, right: 0.12, top: 0.12, bottom: -0.12, near: 0.55, far: 1.45 });
+  sun.shadow.camera.updateProjectionMatrix();
+  sun.shadow.bias = -0.0004;
+  sun.shadow.normalBias = 0.0004;
+  let shadowOn = false;
   const env = createEnvironment(R);
   const post = createPostPass();
 
@@ -71,7 +88,7 @@ export async function createRenderer(canvas, options = { quality: "auto" }) {
   const pendingQueries = [];
   let gpuMs = 0;
 
-  const stats = { fps: 0, frameMs: 0, pixelRatio: 1, drawCalls: 0, triangles: 0, quality: options.quality ?? "auto" };
+  const stats = { terrain: landscape.stats, fps: 0, frameMs: 0, pixelRatio: 1, drawCalls: 0, triangles: 0, quality: options.quality ?? "auto" };
   let adaptive = null;
   let wantPr = 1;
 
@@ -92,6 +109,13 @@ export async function createRenderer(canvas, options = { quality: "auto" }) {
     dust.setQuality(preset);
     stars.setQuality();
     planets.setQuality();
+    landscape.setQuality(preset);
+    if (sun.shadow.mapSize.x !== preset.shadowMap) {
+      sun.shadow.mapSize.set(preset.shadowMap, preset.shadowMap);
+      sun.shadow.map?.dispose();
+      sun.shadow.map = null;
+      gl.shadowMap.needsUpdate = true;
+    }
     asteroids.setQuality();
     const max = Math.min(window.devicePixelRatio || 1, preset.maxPr);
     adaptive = name === "auto" ? new AdaptiveResolution(Math.min(max, 1.5), max, !!timer) : null;
@@ -133,7 +157,7 @@ export async function createRenderer(canvas, options = { quality: "auto" }) {
   applyQuality(stats.quality);
 
   // Compile every program once, up front, so the first planet/ring/rock does not hitch.
-  const warm = [...stars.warm(), ...planets.warm(), ...asteroids.warm(), ...orbits.warm(), ...laser.warm()];
+  const warm = [...stars.warm(), ...planets.warm(), ...landscape.warm(), ...hoverfx.warm(), ...asteroids.warm(), ...orbits.warm(), ...laser.warm()];
   const was = warm.map((o) => o.visible);
   warm.forEach((o) => (o.visible = true));
   if (gl.extensions.has("KHR_parallel_shader_compile")) await gl.compileAsync(scene, camera);
@@ -187,6 +211,8 @@ export async function createRenderer(canvas, options = { quality: "auto" }) {
 
   const api = {
     stats,
+    landscape, // introspection for tests
+    ship,
     resize,
     setQuality(q) {
       if (q === stats.quality) return;
@@ -227,6 +253,7 @@ export async function createRenderer(canvas, options = { quality: "auto" }) {
 
       sky.update(warp, sh.velDir);
       stars.update(state, frame);
+      landscape.update(state, frame);
       planets.update(state, frame);
       orbits.update(state);
       asteroids.update(state, frame);
@@ -240,10 +267,22 @@ export async function createRenderer(canvas, options = { quality: "auto" }) {
       emitRcs(frame);
       particles.update(dt);
       dust.update(sh, dt);
+      const hv = hoverfx.update(state, frame, dt);
+      ship.setHover(hv.gear, hv.thrust);
+      // The ship's shadow: casters on (and the map refreshed every frame) only in low hover; one refresh with
+      // them off clears the map so stale shadows never linger.
+      if (hv.shadow !== shadowOn) {
+        shadowOn = hv.shadow;
+        ship.setShadowCasting(shadowOn);
+        gl.shadowMap.needsUpdate = true;
+      } else if (shadowOn) gl.shadowMap.needsUpdate = true;
 
       // The point we fly towards, for the post pass tint and chromatic aberration.
       const p = api.project([sh.velDir[0] * 1e6 + rig.camOff.x, sh.velDir[1] * 1e6 + rig.camOff.y, sh.velDir[2] * 1e6 + rig.camOff.z]);
-      _c.set(p.behind ? 0.5 : p.x / R.size.w, p.behind ? 0.5 : 1 - p.y / R.size.h);
+      // Off-screen (a hovering ship's velocity points at the ground, or the pole) would put the centre screens away and the
+      // chromatic term (proportional to the distance from it) would smear the whole frame: use the middle instead.
+      const ok = p.onScreen && !p.behind;
+      _c.set(ok ? p.x / R.size.w : 0.5, ok ? 1 - p.y / R.size.h : 0.5);
       post.set(warp, _c, R.size.w / R.size.h);
 
       pollGpu();

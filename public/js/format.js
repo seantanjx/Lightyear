@@ -82,3 +82,42 @@ export function range(km) {
   if (km < 1) return `${Math.round(km * 1000)} m`;
   return `${km.toFixed(km < 10 ? 2 : 1)} km`;
 }
+
+// --- landing ---------------------------------------------------------------------------
+
+// Altitude above ground as [value, unit]: metres below 10 km, otherwise km.
+export function altitudeParts(km) {
+  const a = Math.max(0, km);
+  if (a < 10) return [String(Math.round(a * 1000)), "m"];
+  if (a < 100) return [a.toFixed(1), "km"];
+  return [Math.round(a).toLocaleString("en-US"), "km"];
+}
+export const altitude = (km) => altitudeParts(km).join(" ");
+
+// km/s -> "3.2 m/s" (one decimal under 10 m/s). `signed` adds an explicit + for positive values.
+export function metresPerSecond(kmS, signed = false) {
+  const v = kmS * 1000;
+  const a = Math.abs(v);
+  const s = a < 10 ? a.toFixed(1) : Math.round(a).toLocaleString("en-US");
+  const sign = v < 0 && Math.round(a * 10) > 0 ? "−" : signed && Math.round(a * 10) > 0 ? "+" : "";
+  return `${sign}${s} m/s`;
+}
+
+// Surface gravity: "1.62 m/s² (0.17 g)".
+export function gravity(ms2) {
+  return `${ms2 < 10 ? ms2.toPrecision(3) : ms2.toFixed(1)} m/s² (${(ms2 / 9.80665).toFixed(2)} g)`;
+}
+
+// Judge a hover-mode surface reading against the touchdown limits.
+// s: { vs (km/s, + up), hs (km/s), slope (rad) }; lim: { vs, hs, slope } (km/s, km/s, rad).
+// vsLevel: "ok" | "warn" (descending faster than 2x the limit) | "danger" (faster than 4x).
+// issues: which limits are exceeded; safe: none of them.
+export function touchdownCheck(s, lim) {
+  const down = Math.max(0, -s.vs);
+  const vsLevel = down > 4 * lim.vs ? "danger" : down > 2 * lim.vs ? "warn" : "ok";
+  const issues = [];
+  if (down > lim.vs) issues.push("descent too fast");
+  if (s.hs > lim.hs) issues.push("drifting");
+  if (s.slope > lim.slope) issues.push("slope too steep");
+  return { vsLevel, slopeBad: s.slope > lim.slope, issues, safe: issues.length === 0 };
+}

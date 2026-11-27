@@ -1,9 +1,9 @@
 // Quality presets and the adaptive-resolution controller.
 
 export const PRESETS = {
-  low: { msaa: 0, bloomScale: 0.5, bgStars: 8000, dust: 500, rockCap: 3500, sphereSeg: [48, 32], sphereNear: [160, 112], maxPr: 1 },
-  medium: { msaa: 2, bloomScale: 0.75, bgStars: 16000, dust: 900, rockCap: 6000, sphereSeg: [80, 56], sphereNear: [224, 144], maxPr: 1.5 },
-  high: { msaa: 4, bloomScale: 1, bgStars: 26000, dust: 1500, rockCap: 9000, sphereSeg: [128, 96], sphereNear: [384, 240], maxPr: 2 },
+  low: { msaa: 0, bloomScale: 0.5, bgStars: 8000, dust: 500, rockCap: 3500, sphereSeg: [48, 32], sphereNear: [160, 112], maxPr: 1, terrain: { k: 2.2, spacing: 0.021, cache: 600, workers: 2 }, shadowMap: 1024 },
+  medium: { msaa: 2, bloomScale: 0.75, bgStars: 16000, dust: 900, rockCap: 6000, sphereSeg: [80, 56], sphereNear: [224, 144], maxPr: 1.5, terrain: { k: 2.3, spacing: 0.012, cache: 900, workers: 3 }, shadowMap: 2048 },
+  high: { msaa: 4, bloomScale: 1, bgStars: 26000, dust: 1500, rockCap: 9000, sphereSeg: [128, 96], sphereNear: [384, 240], maxPr: 2, terrain: { k: 2.6, spacing: 0.007, cache: 1200, workers: 3 }, shadowMap: 2048 },
 };
 
 const STEP = 0.125;

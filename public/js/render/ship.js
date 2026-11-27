@@ -3,6 +3,7 @@
 // and the cockpit interior for first person.
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
+import { GEAR_HEIGHT } from "../sim.js";
 import { createCockpit } from "./cockpit.js";
 import { CREW_PROFILE, LASER_EMITTERS_M, hullRadius } from "./hullprofile.js";
 import { PLUME_FRAG, PLUME_VERT } from "./shaders/plume.js";
@@ -256,6 +257,90 @@ export function createShip(R) {
   nozzleLight.position.set(0, 0, 34);
   root.add(nozzleLight);
 
+
+  // --- landing gear and belly VTOL thrusters (hover mode) -------------------------------------
+  // Four legs hinge off the lower tanks and swing out while hovering near the ground. Fully out, the
+  // pad bottoms are exactly GEAR_M below the ship centre (sim.js GEAR_HEIGHT), along the ship's down axis.
+  const GEAR_M = GEAR_HEIGHT * 1000;
+  const PAD_T = 0.3;
+  const LEG_DROP = GEAR_M - PAD_T - 4.9; // hinge height is y = -4.9
+  const ALPHA_OUT = THREE.MathUtils.degToRad(30), ALPHA_IN = THREE.MathUtils.degToRad(165);
+  const LEG_LEN = LEG_DROP / Math.cos(ALPHA_OUT);
+  const gear = new THREE.Group();
+  gear.visible = false;
+  exterior.add(gear);
+  const unitCyl = new THREE.CylinderGeometry(1, 1, 1, 10, 1).translate(0, 0.5, 0);
+  const padGeo = new THREE.CylinderGeometry(0.95, 1.5, PAD_T, 20);
+  const ballGeo = new THREE.SphereGeometry(0.46, 12, 8);
+  const _A = new THREE.Vector3(), _B = new THREE.Vector3(), _D = new THREE.Vector3();
+  const strutMesh = (mat) => { const m = new THREE.Mesh(unitCyl, mat); gear.add(m); return m; };
+  const placeStrut = (m, a, b, r) => {
+    _D.subVectors(b, a);
+    const l = Math.max(_D.length(), 1e-4);
+    m.position.copy(a);
+    m.quaternion.setFromUnitVectors(Y_AXIS, _D.multiplyScalar(1 / l));
+    m.scale.set(r, l, r);
+  };
+  const legs = [];
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+    const leg = {
+      sx, hinge: new THREE.Vector3(sx * 4.9, -4.9, sz * 7.5), top: new THREE.Vector3(sx * 5.35, -2.7, sz * 7.5),
+      sleeve: strutMesh(titanium), piston: strutMesh(darkMetal), brace: strutMesh(darkMetal), foot: new THREE.Vector3(),
+      ball: new THREE.Mesh(ballGeo, darkMetal), pad: new THREE.Mesh(padGeo, darkMetal),
+    };
+    leg.ball.position.copy(leg.hinge);
+    gear.add(leg.ball, leg.pad);
+    legs.push(leg);
+  }
+  let gearAmount = 0; // 0 stowed .. 1 down
+  function poseLegs(d) {
+    const e = d * d * (3 - 2 * d);
+    const s = THREE.MathUtils.smoothstep(d, 0, 0.15);
+    const alpha = THREE.MathUtils.lerp(ALPHA_IN, ALPHA_OUT, e);
+    const len = LEG_LEN * (0.45 + 0.55 * e);
+    for (const l of legs) {
+      _A.set(l.sx * Math.sin(alpha), -Math.cos(alpha), 0).multiplyScalar(len * s);
+      l.foot.copy(l.hinge).add(_A);
+      placeStrut(l.sleeve, l.hinge, _B.copy(l.hinge).lerp(l.foot, 0.55), 0.36 * s);
+      placeStrut(l.piston, _B.copy(l.hinge).lerp(l.foot, 0.4), l.foot, 0.23 * s);
+      placeStrut(l.brace, l.top, _A.copy(l.hinge).lerp(l.foot, 0.62), 0.14 * s);
+      l.pad.position.set(l.foot.x, l.foot.y - PAD_T / 2, l.foot.z);
+      l.pad.scale.setScalar(Math.max(s, 1e-3));
+      l.ball.scale.setScalar(Math.max(s, 1e-3));
+    }
+    gear.visible = d > 0.002;
+  }
+  poseLegs(0);
+
+  // Belly VTOL pods: two under the crew module, two on the spine, nozzles down (-Y).
+  const PODS = [[-1.7, -2.9, -15.5], [1.7, -2.9, -15.5], [-1.2, -1.0, 12.5], [1.2, -1.0, 12.5]];
+  const podParts = [];
+  for (const [x, y, z] of PODS) {
+    podParts.push(new THREE.CylinderGeometry(0.6, 0.6, 0.7, 14).translate(x, y - 0.35, z));
+    podParts.push(new THREE.CylinderGeometry(0.36, 0.56, 0.5, 14, 1, true).translate(x, y - 0.95, z));
+  }
+  add(mergeGeometries(podParts), darkMetal);
+  const vtolMat = new THREE.ShaderMaterial({
+    uniforms: { uLen: { value: 6 }, uPower: { value: 0 }, uBoost: { value: 0 }, uTime: { value: 0 }, uSeed: { value: 0 } },
+    vertexShader: PLUME_VERT, fragmentShader: PLUME_FRAG,
+    blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, side: THREE.FrontSide,
+  });
+  const vtol = PODS.map(([x, y, z], i) => {
+    const m = new THREE.Mesh(plumeGeo, vtolMat.clone());
+    m.material.uniforms.uSeed.value = 1.3 + i * 1.7;
+    m.rotation.x = Math.PI / 2; // +Z (exhaust) -> -Y
+    m.position.set(x, y - 1.2, z);
+    m.frustumCulled = false;
+    m.renderOrder = 5;
+    m.visible = false;
+    exterior.add(m);
+    return m;
+  });
+  const vtolLight = new THREE.PointLight(0xffa860, 0, 0.07, 0);
+  vtolLight.position.set(0, -9, 0);
+  root.add(vtolLight);
+  let gearTarget = 0, vtolPower = 0, vtolTarget = 0;
+
   // Cockpit interior (first person only).
   const cockpit = createCockpit();
   const dome = new THREE.PointLight(0xbfe4ff, 0, 0.012, 0);
@@ -263,6 +348,8 @@ export function createShip(R) {
   root.add(cockpit, dome);
   cockpit.visible = false;
 
+  const casters = [];
+  exterior.traverse((o) => { if (o.isMesh && o.material.isMeshStandardMaterial) casters.push(o); });
   let power = 0, boost = 0, flash = 0;
 
   return {
@@ -271,6 +358,13 @@ export function createShip(R) {
     // Ship-local (metres) -> ship-relative world (km), for effects spawned on the hull.
     hullToWorld(v, out) { return out.set(v[0], v[1], v[2]).multiplyScalar(M).applyQuaternion(root.quaternion); },
     flash() { flash = 1; },
+    // Hover-mode state from the renderer: legs out/in, belly thrust 0..1 (smoothed here).
+    setHover(gearDown, thrust) { gearTarget = gearDown ? 1 : 0; vtolTarget = thrust; },
+    // Lowest point of the extended gear in ship metres (negative y is down): -GEAR_HEIGHT * 1000 when fully out.
+    gearBottomM() { return Math.min(...legs.map((l) => l.pad.position.y - PAD_T / 2)); },
+    get gearAmount() { return gearAmount; },
+    // Casting a shadow onto the ground (enabled by the renderer in low hover only).
+    setShadowCasting(on) { for (const m of casters) m.castShadow = on; },
     setLaserHeat(heat, firing) {
       const h = Math.min(1, Math.max(0, heat));
       const k = h * h;
@@ -309,6 +403,24 @@ export function createShip(R) {
         l.glow.material.opacity = k;
         l.glow.scale.setScalar(l.strobe ? 4.5 : 3.2);
       }
+
+      // Landing gear swings over 1.5 s.
+      const dg = gearTarget - gearAmount;
+      if (dg !== 0) {
+        gearAmount += Math.sign(dg) * Math.min(Math.abs(dg), dt / 1.5);
+        poseLegs(gearAmount);
+      }
+      // Belly thrusters: glow and plume follow the estimated hover thrust.
+      vtolPower += (vtolTarget - vtolPower) * (1 - Math.exp(-dt / 0.12));
+      const vp = vtolPower < 0.01 ? 0 : vtolPower;
+      const vlen = 1.5 + 7.5 * vp;
+      for (const p of vtol) {
+        p.visible = vp > 0 && exterior.visible;
+        const u = p.material.uniforms;
+        u.uLen.value = vlen; u.uPower.value = 0.25 + 1.0 * vp; u.uTime.value = frame.time;
+        p.scale.set(0.3, 0.3, vlen);
+      }
+      vtolLight.intensity = vp * 5 * (exterior.visible ? 1 : 0);
 
       flash = Math.max(0, flash - dt / 0.35);
       hull.emissiveIntensity = flash * flash * 1.6;

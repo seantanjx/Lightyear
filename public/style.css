@@ -119,6 +119,22 @@ body.hud-hidden #hud { visibility: hidden; }
 .s-c span { position: absolute; top: -14px; left: -3px; font-size: 11px; color: var(--muted); }
 .s-scale { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); margin-bottom: 4px; }
 
+/* landing readout (hover mode replaces the velocity panel) */
+#lander { left: 14px; bottom: 14px; width: 320px; }
+.tag.hover { background: var(--accent); color: #04121a; }
+.l-lbl { color: var(--muted); font-size: 11px; margin-left: 4px; }
+#l-alt { font-size: 38px; font-weight: 600; letter-spacing: -0.02em; line-height: 1.1; }
+#l-altu { font-size: 15px; color: var(--muted); }
+.l-grid { display: grid; grid-template-columns: auto 1fr; gap: 2px 14px; margin: 8px 0 0; }
+.l-grid dt { color: var(--muted); }
+.l-grid dd { margin: 0; text-align: right; font-weight: 600; }
+.l-grid dd.warn, .l-status.warn { color: var(--warn); }
+.l-grid dd.danger, .l-status.danger { color: #ff8d8d; }
+.l-grid dd.ok { color: var(--ink); }
+.l-status { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--line); font-size: 11px; letter-spacing: 0.06em; }
+.l-status.ok { color: var(--ok); font-weight: 700; }
+.l-status.landed { color: var(--ok); font-size: 13px; font-weight: 700; letter-spacing: 0.12em; }
+
 /* nav */
 #nav { top: 14px; right: 14px; bottom: 14px; width: 280px; display: flex; flex-direction: column; }
 #nav.hidden { display: none; }
@@ -134,6 +150,7 @@ details:not([open]) > summary.n-head::before { content: "▸ "; }
 .n-list li.active { background: rgba(120, 230, 255, 0.16); color: var(--accent); }
 .n-list li .d { color: var(--muted); }
 .n-list li.visited .n::before { content: "✓ "; color: var(--ok); }
+.n-list li.landed .n::after { content: " ⊥"; color: var(--accent); }
 .n-foot { display: flex; justify-content: space-between; align-items: center; margin-top: 6px; }
 #n-stats { line-height: 1.55; }
 
@@ -209,6 +226,8 @@ button.danger:hover { border-color: var(--danger); background: rgba(255, 93, 93,
 .controls { display: grid; grid-template-columns: auto 1fr auto 1fr; gap: 3px 12px; text-align: left; font-size: 11px; }
 .controls dt { color: var(--ink); text-align: right; white-space: nowrap; }
 .controls dd { margin: 0; color: var(--muted); }
+.controls .c-head { grid-column: 1 / -1; margin-top: 8px; color: var(--accent); letter-spacing: 0.14em; text-transform: uppercase; text-align: left; }
+.controls .c-note { grid-column: 1 / -1; color: var(--muted); text-align: left; }
 details > summary { cursor: pointer; color: var(--muted); margin: 10px 0; }
 .settings { display: grid; gap: 8px; margin: 16px 0 4px; text-align: left; }
 .settings label { display: flex; align-items: center; justify-content: space-between; gap: 12px; }

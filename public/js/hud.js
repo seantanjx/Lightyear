@@ -2,7 +2,8 @@
 // through actions.setTarget).
 import { BODIES, BODY_BY_ID, C_KM_S, FIELD_BY_ID, KM_PER_AU, R_EARTH, STAR_LIST } from "./data.js";
 import { fromFieldLocal, profileOf } from "./asteroids.js";
-import { angleTo, fieldsNear, forwardOf, relFrom, relTo, surfaceDistance } from "./sim.js";
+import { TOUCH_HS, TOUCH_SLOPE, TOUCH_VS, angleTo, fieldsNear, forwardOf, relFrom, relTo, surfaceDistance } from "./sim.js";
+import { gravityOf, landable } from "./terrain.js";
 import { len, scale } from "./vec.js";
 import * as fmt from "./format.js";
 
@@ -15,6 +16,11 @@ const FIELD_MARKER_KM = 2e6;
 const SPEED_BAR_MAX = Math.log10(1e11 * C_KM_S); // bar spans 1 km/s .. 10^11 c
 const DOM_MS = 100;
 const ARRIVAL_MS = 6000;
+const LADDER_ALT_KM = 2; // the touchdown ladder appears below this altitude
+export const GEAR_ALT_KM = 0.6; // legs extend below this altitude (audio cue lives in main.js)
+const LIMITS = { vs: TOUCH_VS, hs: TOUCH_HS, slope: TOUCH_SLOPE };
+const HINT_CRUISE = "Esc pause · Tab target · Space/LMB mine · N nav · H hide HUD";
+const HINT_HOVER = "W/S fwd/back · mouse ↕ climb/descend · Q/E strafe · X hover hold · Shift fast";
 
 export const CONTROLS = [
   ["W / S", "thrust / brake"],
@@ -36,6 +42,14 @@ export const CONTROLS = [
   ["`", "fps / stats"],
   ["Esc", "pause"],
   ["Gamepad", "sticks, RT/LT, A B X Y, RB fire, D-pad ◀ ▶ target"],
+  { head: "Hover & landing (within 8–30 km of airless bodies)" },
+  ["W / S", "forward / back"],
+  ["Mouse ↕ · ↑ ↓", "climb / descend"],
+  ["Q / E", "strafe left / right"],
+  ["A D · ← →", "turn"],
+  ["X", "hover hold"],
+  ["Shift", "fast (×5 speed)"],
+  { note: "Safe touchdown: under 4 m/s down, 6 m/s sideways, on a slope under 25°." },
 ];
 
 const $ = (id) => document.getElementById(id);
@@ -44,7 +58,15 @@ const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 function controlsTable(el) {
   const dl = document.createElement("dl");
   dl.style.display = "contents";
-  for (const [k, v] of CONTROLS) {
+  for (const row of CONTROLS) {
+    if (!Array.isArray(row)) {
+      const div = document.createElement("div");
+      div.className = row.head ? "c-head" : "c-note";
+      div.textContent = row.head ?? row.note;
+      dl.append(div);
+      continue;
+    }
+    const [k, v] = row;
     const dt = document.createElement("dt");
     dt.textContent = k;
     const dd = document.createElement("dd");
@@ -63,6 +85,7 @@ export function createHud({ overlay, actions, onSetting }) {
   let hidden = false;
   let arrivalTimer = 0;
   let flashTimer = 0;
+  let prevMode = "cruise";
   let pings = []; // { t0, n } rock-destroyed pings near the reticle
   const cache = new Map(); // element -> last text, to skip redundant DOM writes
 
@@ -165,8 +188,34 @@ export function createHud({ overlay, actions, onSetting }) {
     return `${o} from ${parent?.name ?? "star"}`;
   }
 
-  function showArrival(b, state) {
+  function showCard(title, kind, rows, countText, countClass = "") {
     const card = $("arrival");
+    const h = document.createElement("h3");
+    h.textContent = title;
+    const k = document.createElement("div");
+    k.className = "a-kind";
+    k.textContent = kind;
+    const dl = document.createElement("dl");
+    for (const [key, v] of rows) {
+      const dt = document.createElement("dt");
+      dt.textContent = key;
+      const dd = document.createElement("dd");
+      dd.textContent = v;
+      dl.append(dt, dd);
+    }
+    const count = document.createElement("div");
+    count.className = `a-count ${countClass}`.trim();
+    count.textContent = countText;
+    card.replaceChildren(h, k, dl, count);
+    card.hidden = false;
+    card.style.animation = "none";
+    void card.offsetWidth; // restart the entrance animation
+    card.style.animation = "";
+    clearTimeout(arrivalTimer);
+    arrivalTimer = setTimeout(() => (card.hidden = true), ARRIVAL_MS);
+  }
+
+  function showArrival(b, state) {
     const rows = [["Radius", `${Math.round(b.radius).toLocaleString("en-US")} km (${(b.radius / R_EARTH).toPrecision(3)} R⊕)`]];
     const orbit = orbitText(b);
     if (orbit) rows.push(["Orbit", orbit]);
@@ -175,29 +224,31 @@ export function createHud({ overlay, actions, onSetting }) {
       rows.push(["Luminosity", `${b.luminosity < 0.01 ? b.luminosity.toExponential(1) : b.luminosity.toPrecision(3)} L☉`]);
     }
     if (b.id !== "sun") rows.push(["From the Sun", fmt.distance(len(b.abs))]);
-    const h = document.createElement("h3");
-    h.textContent = `Arrived: ${b.name}`;
-    const kind = document.createElement("div");
-    kind.className = "a-kind";
-    kind.textContent = `${b.type}${b.type === "star" ? "" : ` · ${b.system}`}`;
-    const dl = document.createElement("dl");
-    for (const [k, v] of rows) {
-      const dt = document.createElement("dt");
-      dt.textContent = k;
-      const dd = document.createElement("dd");
-      dd.textContent = v;
-      dl.append(dt, dd);
+    if (landable(b)) rows.push(["Surface", `landable · g = ${gravityOf(b).toPrecision(3)} m/s²`]);
+    showCard(`Arrived: ${b.name}`, `${b.type}${b.type === "star" ? "" : ` · ${b.system}`}`, rows, `${state.visited.size} / ${BODIES.length} discovered`);
+  }
+
+  function onTouchdown(td, state) {
+    const b = td.body;
+    const name = b?.name ?? "?";
+    if (td.hard) {
+      toast("HARD LANDING — bounced", "danger");
+      flashImpact();
+    } else if (td.first) {
+      const g = gravityOf(b);
+      showCard(
+        `First landing — ${name}`,
+        `${b.type} · ${b.system}`,
+        [
+          ["Gravity", fmt.gravity(g)],
+          ["Touchdown speed", fmt.metresPerSecond(td.vDown)],
+          ["Slope", fmt.angleDeg(td.slope)],
+        ],
+        `${state.landed.size} landed`,
+      );
+    } else {
+      toast("Touchdown", "info");
     }
-    const count = document.createElement("div");
-    count.className = "a-count";
-    count.textContent = `${state.visited.size} / ${BODIES.length} discovered`;
-    card.replaceChildren(h, kind, dl, count);
-    card.hidden = false;
-    card.style.animation = "none";
-    void card.offsetWidth; // restart the entrance animation
-    card.style.animation = "";
-    clearTimeout(arrivalTimer);
-    arrivalTimer = setTimeout(() => (card.hidden = true), ARRIVAL_MS);
   }
 
   // --- overlay drawing -----------------------------------------------------------------
@@ -387,6 +438,61 @@ export function createHud({ overlay, actions, onSetting }) {
     ctx.globalAlpha = 1;
   }
 
+  // Touchdown ladder beside the reticle: a vertical-speed tape (green band = safe descent
+  // rate) and a SAFE TOUCHDOWN indicator. Only while hovering below LADDER_ALT_KM.
+  const TAPE_H = 150;
+  const TAPE_MAX = 120; // m/s shown either way, on a log-ish scale so the 4 m/s limit stays readable
+  function drawLadder(state, nose) {
+    const S = state.ship.surface;
+    if (state.ship.mode !== "hover" || !S || S.landed || S.alt >= LADDER_ALT_KM) return;
+    const on = nose.onScreen && !nose.behind;
+    const cx = on ? nose.x : W / 2;
+    const cy = on ? nose.y : H / 2;
+    const chk = fmt.touchdownCheck(S, LIMITS);
+    const color = chk.vsLevel === "danger" ? DANGER : chk.vsLevel === "warn" ? WARN : chk.safe ? "#8dffb0" : INK;
+    const x = cx + 118;
+    const y0 = cy - TAPE_H / 2;
+    const px = (ms) => {
+      const v = clamp(ms, -TAPE_MAX, TAPE_MAX);
+      return cy - ((Math.sign(v) * Math.log1p(Math.abs(v) / 2)) / Math.log1p(TAPE_MAX / 2)) * (TAPE_H / 2); // m/s -> y
+    };
+    ctx.textBaseline = "middle";
+    ctx.textAlign = "left";
+    ctx.fillStyle = "rgba(2,5,12,0.45)";
+    ctx.fillRect(x - 4, y0 - 4, 10, TAPE_H + 8);
+    ctx.fillStyle = "rgba(141,255,176,0.55)"; // safe descent band: 0 .. -TOUCH_VS
+    ctx.fillRect(x - 4, px(0), 10, px(-TOUCH_VS * 1000) - px(0));
+    ctx.strokeStyle = "rgba(226,235,248,0.7)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (const v of [-100, -30, -10, -4, -2, 0, 2, 4, 10, 30, 100]) {
+      const y = px(v);
+      ctx.moveTo(x + 6, y);
+      ctx.lineTo(x + (v === 0 || Math.abs(v) === 4 ? 14 : 10), y);
+    }
+    ctx.stroke();
+    for (const v of [-100, -30, -10, -4, 0, 10, 30]) textWithHalo(v > 0 ? `+${v}` : `${v}`, x + 18, px(v), `11px ${MONO}`, "rgba(190,205,225,0.9)");
+    const vy = px(S.vs * 1000);
+    ctx.fillStyle = color;
+    ctx.strokeStyle = "rgba(2,5,12,0.8)";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(x - 5, vy);
+    ctx.lineTo(x - 17, vy - 7);
+    ctx.lineTo(x - 17, vy + 7);
+    ctx.closePath();
+    ctx.stroke();
+    ctx.fill();
+    ctx.textAlign = "center";
+    textWithHalo("V/S m/s", x, y0 - 14, `11px ${MONO}`, "rgba(190,205,225,0.9)");
+    textWithHalo(fmt.altitude(S.alt), x, y0 + TAPE_H + 16, `700 12px ${MONO}`, INK);
+    // Indicator above the reticle (the laser heat bar owns the space below it).
+    const msg = chk.safe ? "SAFE TOUCHDOWN" : chk.issues[0].toUpperCase();
+    textWithHalo(msg, cx, cy - 34, `700 12px ${MONO}`, chk.safe ? "#8dffb0" : chk.vsLevel === "danger" ? DANGER : WARN);
+    ctx.textAlign = "left";
+    ctx.textBaseline = "alphabetic";
+  }
+
   function drawOverlay(state, near, renderer, extra) {
     ctx.clearRect(0, 0, W, H);
     if (hidden) return;
@@ -510,6 +616,7 @@ export function createHud({ overlay, actions, onSetting }) {
       }
     }
     drawLaser(state, nose, extra.now);
+    drawLadder(state, nose);
     if (extra.locked) {
       const R = 70;
       ctx.strokeStyle = "rgba(120,230,255,0.12)";
@@ -544,12 +651,46 @@ export function createHud({ overlay, actions, onSetting }) {
   let nearKey = "";
   let obstacles = []; // rects of visible HUD panels; labels avoid them
   function measureObstacles() {
-    obstacles = ["target", "speed", "nav", "arrival"]
+    obstacles = ["target", "speed", "lander", "nav", "arrival"]
       .map((id) => $(id))
       .filter((el) => el && !el.hidden && el.offsetParent !== null)
       .map((el) => el.getBoundingClientRect())
       .map((r) => ({ x: r.x - 4, y: r.y - 4, w: r.width + 8, h: r.height + 8 }));
   }
+  // Hover mode swaps the velocity panel for the landing readout.
+  function updateLander(state) {
+    const ship = state.ship;
+    const S = ship.mode === "hover" ? ship.surface : null;
+    $("speed").hidden = !!S;
+    $("lander").hidden = !S;
+    setText($("hint"), S ? HINT_HOVER : HINT_CRUISE);
+    if (!S) return;
+    const body = BODY_BY_ID[S.body];
+    const [alt, unit] = fmt.altitudeParts(S.alt);
+    setText($("l-body"), body.name);
+    setText($("l-alt"), alt);
+    setText($("l-altu"), unit);
+    const chk = fmt.touchdownCheck(S, LIMITS);
+    const vs = $("l-vs");
+    setText(vs, `${S.vs > 0.00005 ? "↑" : S.vs < -0.00005 ? "↓" : "·"} ${fmt.metresPerSecond(Math.abs(S.vs))}`);
+    vs.className = chk.vsLevel;
+    setText($("l-hs"), fmt.metresPerSecond(S.hs));
+    setText($("l-slope"), fmt.angleDeg(S.slope));
+    $("l-slope").className = chk.slopeBad ? "danger" : "";
+    setText($("l-g"), fmt.gravity(gravityOf(body)));
+    const st = $("l-status");
+    if (S.landed) {
+      setText(st, `LANDED · ${body.name}`);
+      st.className = "l-status landed";
+    } else if (S.alt < LADDER_ALT_KM) {
+      setText(st, chk.safe ? "SAFE TOUCHDOWN" : `NOT SAFE · ${chk.issues.join(", ")}`);
+      st.className = `l-status ${chk.safe ? "ok" : chk.vsLevel === "danger" ? "danger" : "warn"}`;
+    } else {
+      setText(st, "limits: 4 m/s down · 6 m/s sideways · 25° slope");
+      st.className = "l-status muted";
+    }
+  }
+
   function updateDom(state, near, renderer, extra) {
     const ship = state.ship;
     const target = BODY_BY_ID[state.targetId];
@@ -576,6 +717,8 @@ export function createHud({ overlay, actions, onSetting }) {
     if (capOk) $("s-cap").style.left = pct(ship.cap);
     setText($("s-capv"), capOk ? fmt.speedParts(ship.cap).join(" ") : "—");
 
+    updateLander(state);
+
     // Nearby list: 10 nearest + the target if it is not among them.
     const rows = near.top.map((e) => e.b);
     if (!rows.includes(target)) rows.push(target);
@@ -590,18 +733,20 @@ export function createHud({ overlay, actions, onSetting }) {
       setText(li.lastChild, fmt.distance(near.all.get(b.id).dist));
       li.classList.toggle("active", b.id === state.targetId);
       li.classList.toggle("visited", state.visited.has(b.id));
+      li.classList.toggle("landed", state.landed?.has(b.id) ?? false);
     }
     for (const [id, { li, d }] of navRows) {
       setText(d, fmt.distance(near.all.get(id).dist));
       li.classList.toggle("active", id === state.targetId);
       li.classList.toggle("visited", state.visited.has(id));
+      li.classList.toggle("landed", state.landed?.has(id) ?? false);
     }
     setText($("n-system"), near.sorted[0].b.system);
     setText(
       $("n-stats"),
       `${state.visited.size} / ${BODIES.length} visited · ${fmt.distance(state.stats.distanceKm)} flown\n` +
         `${fmt.duration(state.stats.playSeconds)} played · ${state.stats.impacts ?? 0} impacts\n` +
-        `${state.stats.rocksDestroyed ?? 0} ${(state.stats.rocksDestroyed ?? 0) === 1 ? "rock" : "rocks"} destroyed`,
+        `${state.stats.rocksDestroyed ?? 0} ${(state.stats.rocksDestroyed ?? 0) === 1 ? "rock" : "rocks"} destroyed · ${state.landed?.size ?? 0} landed`,
     );
     $("n-stats").style.whiteSpace = "pre-line";
     setText($("n-save"), extra.saveStatus);
@@ -621,6 +766,10 @@ export function createHud({ overlay, actions, onSetting }) {
       flashImpact();
     }
     for (const b of ev.arrived) showArrival(b, state);
+    for (const td of ev.touchdowns ?? []) onTouchdown(td, state);
+    const mode = state.ship.mode;
+    if (mode === "hover" && prevMode !== "hover") toast("HOVER MODE", "info");
+    prevMode = mode;
     for (const _ of ev.destroyed ?? []) {
       const live = pings.filter((p) => extra.now - p.t0 < 0.3).length;
       pings.push({ t0: extra.now, slot: Math.min(live, 3) });
@@ -666,6 +815,7 @@ export function createHud({ overlay, actions, onSetting }) {
     hideArrival: () => ($("arrival").hidden = true),
     resetTransient() {
       prevField = null;
+      prevMode = "cruise";
       pings = [];
       nearKey = "";
       $("arrival").hidden = true;

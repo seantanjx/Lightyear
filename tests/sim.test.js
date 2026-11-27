@@ -6,7 +6,8 @@ import { density, fieldDistance, fromFieldLocal, rocksNear, sweep, toFieldLocal 
 import { dot, len, qrot, RIGHT, sub } from "../public/js/vec.js";
 import {
   angleTo, forwardOf, fromSave, IMPACT_KEEP, LASER_COOL_TIME, LASER_HEAT_TIME, LASER_MAX_R, laserTarget, laserTime,
-  lookQuat, newGame, relTo, speedCap, step, surfaceDistance, toSave, upOf,
+  lookQuat, newGame, relTo, SCHEMA_VERSION, speedCap, step, surfaceDistance, toSave, upOf,
+  GEAR_HEIGHT, hoverAlt, TOUCH_VS,
 } from "../public/js/sim.js";
 
 const idle = { pitch: 0, yaw: 0, roll: 0, thrust: false, brake: false, boost: false, stop: false, align: false };
@@ -207,7 +208,20 @@ test("a real v1 save migrates without losing progress", () => {
   near(s.stats.playSeconds, v1.stats.play_seconds, 1e-6);
   // It was ~3.6 million km from the Sun in v1; it should be the same distance from the Sun now.
   near(len(relTo(s.ship, BODY_BY_ID.sun)), Math.hypot(v1.ship.x, v1.ship.y), 1);
-  assert.equal(toSave(s).schema_version, 2);
+  assert.equal(toSave(s).schema_version, SCHEMA_VERSION);
+});
+
+test("a real v2 save reads into v3 with everything kept", () => {
+  const v2 = JSON.parse(readFileSync(new URL("./fixtures/save_v2.json", import.meta.url)));
+  const s = fromSave(v2);
+  assert.deepEqual([...s.visited].sort(), [...v2.visited].sort());
+  assert.deepEqual(s.ship.pos, v2.ship.pos);
+  assert.equal(s.ship.sys, v2.ship.sys);
+  near(s.stats.playSeconds, v2.stats.play_seconds, 1e-6);
+  assert.equal(s.landed.size, 0);
+  const back = toSave(s);
+  assert.equal(back.schema_version, 3);
+  assert.deepEqual(back.landed, []);
 });
 
 test("auto-align steers around a planet in the way (Ceres is behind Earth at the start)", () => {
@@ -270,4 +284,109 @@ test("rocks too massive for the laser don't break", () => {
   const ev = run(s, { fire: true }, 3);
   assert.ok(s.laser.hit === null || s.laser.hit.breakable === false || ev.destroyed.every((d) => d.rock.r <= LASER_MAX_R));
   assert.ok(!ev.destroyed.some((d) => d.rock.seed === giant.seed));
+});
+
+// --- landing ---------------------------------------------------------------------------
+
+import { groundBelow, LANDABLE } from "../public/js/terrain.js";
+import { add as vadd, norm as vnorm, scale as vscale } from "../public/js/vec.js";
+
+// Ship hovering `alt` km above the Moon's terrain at a fixed spot, level, stationary.
+function overMoon(alt) {
+  const s = newGame();
+  const moon = BODY_BY_ID.moon;
+  const dir = vnorm([0.3, 0.8, -0.5]);
+  const g = groundBelow(moon, vscale(dir, moon.radius + 50));
+  s.ship.pos = vadd(moon.local, vscale(dir, moon.radius + g.h + alt));
+  s.ship.quat = lookQuat([dir[1], -dir[0], 0], dir);
+  s.ship.velDir = forwardOf(s.ship);
+  s.ship.speed = 0;
+  return { s, moon };
+}
+const groundAlt = (s, b) => groundBelow(b, sub(s.ship.pos, b.local)).alt;
+
+test("landable bodies are the airless ones", () => {
+  const ids = LANDABLE.map((b) => b.id);
+  for (const id of ["moon", "mercury", "ceres", "europa", "pluto"]) assert.ok(ids.includes(id), id);
+  for (const id of ["earth", "mars", "venus", "jupiter", "titan", "sun"]) assert.ok(!ids.includes(id), id);
+});
+
+test("near the Moon the ship switches to hover mode and holds altitude", () => {
+  const { s, moon } = overMoon(2);
+  run(s, {}, 3);
+  assert.equal(s.ship.mode, "hover");
+  near(groundAlt(s, moon), 2, 0.05);
+});
+
+test("a gentle descent lands, is recorded, and holds; climbing takes off", () => {
+  const { s, moon } = overMoon(1.5);
+  const ev = { touchdowns: [] };
+  for (let t = 0; t < 60 && !s.ship.landed; t += 1 / 60) ev.touchdowns.push(...step(s, { ...idle, pitch: -1 }, 1 / 60).touchdowns);
+  assert.equal(s.ship.landed, "moon");
+  assert.equal(ev.touchdowns.length, 1);
+  assert.equal(ev.touchdowns[0].hard, false);
+  assert.equal(ev.touchdowns[0].first, true);
+  assert.ok(s.landed.has("moon"));
+  near(groundAlt(s, moon), GEAR_HEIGHT, 1e-6);
+  const parked = [...s.ship.pos];
+  run(s, { yaw: 0.5 }, 2);
+  assert.ok(len(sub(s.ship.pos, parked)) < 1e-9, "stays put while landed");
+  run(s, { pitch: 1 }, 2);
+  assert.equal(s.ship.landed, null);
+  assert.ok(groundAlt(s, moon) > 0.05, "took off");
+  assert.deepEqual(toSave(s).landed, ["moon"]);
+});
+
+test("a boosted dive is a hard landing: it bounces and never goes underground", () => {
+  const { s, moon } = overMoon(1);
+  let hard = 0;
+  let minAlt = Infinity;
+  for (let t = 0; t < 10; t += 1 / 60) {
+    hard += step(s, { ...idle, pitch: -1, boost: true }, 1 / 60).touchdowns.filter((d) => d.hard).length;
+    minAlt = Math.min(minAlt, groundAlt(s, moon));
+  }
+  assert.ok(hard >= 1);
+  assert.ok(minAlt >= GEAR_HEIGHT - 1e-6, `went ${minAlt} km below the gear`);
+  assert.equal(s.landed.has("moon"), false);
+});
+
+test("climbing out of hover range returns to cruise", () => {
+  const { s, moon } = overMoon(hoverAlt(BODY_BY_ID.moon) - 1);
+  run(s, { pitch: 1, boost: true }, 30);
+  assert.equal(s.ship.mode, "cruise");
+  void moon;
+  void TOUCH_VS;
+});
+
+test("cruising into a landable body hands over to hover before the ground", () => {
+  const s = newGame();
+  s.targetId = "moon";
+  let minAlt = Infinity;
+  for (let t = 0; t < 40; t += 1 / 30) {
+    step(s, { ...idle, thrust: true, boost: true, align: true }, 1 / 30);
+    minAlt = Math.min(minAlt, groundAlt(s, BODY_BY_ID.moon));
+  }
+  assert.equal(s.ship.mode, "hover");
+  assert.ok(minAlt > 0, `min altitude ${minAlt}`);
+});
+
+test("terrain is continuous: no cliffs between 5 m samples (craters, cells, LOD all share it)", async () => {
+  const T = await import("../public/js/terrain.js");
+  for (const id of ["moon", "ceres", "europa"]) {
+    const b = BODY_BY_ID[id];
+    let worst = 0;
+    for (let L = 0; L < 3; L++) {
+      const z = Math.sin(L * 0.7), a = L * 1.1;
+      const d = [Math.cos(a) * Math.sqrt(1 - z * z), z, Math.sin(a) * Math.sqrt(1 - z * z)];
+      const t = vnorm([d[2], 0, -d[0]]);
+      let prev = T.surface(b, d).h;
+      for (let i = 1; i < 1500; i++) {
+        const e = (i * 0.005) / b.radius;
+        const h = T.surface(b, vnorm(d.map((c, k) => c + e * t[k]))).h;
+        worst = Math.max(worst, Math.abs(h - prev));
+        prev = h;
+      }
+    }
+    assert.ok(worst < 0.012, `${id}: ${(worst * 1000).toFixed(0)} m step`);
+  }
 });

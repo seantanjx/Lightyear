@@ -18,9 +18,10 @@
 
 import { add, dot, FORWARD, len, norm, qaxis, qconj, qfromTo, qmul, qnorm, qrot, scale, sub, UP } from "./vec.js";
 import { BODIES, BODY_BY_ID, eclToWorld, FIELDS, STAR_LIST } from "./data.js";
+import { gravityOf, groundBelow, LANDABLE, landable, reliefOf } from "./terrain.js";
 import { dirFromFieldLocal, fieldCap, fieldDistance, fromFieldLocal, maxRockRadius, rockKey, sweep, toFieldLocal } from "./asteroids.js";
 
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 // Drive
 export const THRUST_BASE = 6; // km/s^2: the additive floor of the multiplier near zero speed
@@ -167,6 +168,7 @@ export function newGame() {
     ship: newShip("sun", pos, quat),
     targetId: "moon",
     visited: new Set(["earth"]),
+    landed: new Set(), // bodies the ship has touched down on (progress, saved)
     stats: { distanceKm: 0, playSeconds: 0, impacts: 0, rocksDestroyed: 0 },
     settings: { camera: "third" },
     ...sessionState(),
@@ -191,6 +193,11 @@ function newShip(sys, pos, quat, speed = 0) {
     cap: Infinity,
     hitCooldown: 0,
     field: null, // id of the asteroid field the ship is inside
+    mode: "cruise", // "hover" near a landable surface
+    vel: [0, 0, 0], // hover mode: world velocity (km/s)
+    heading: null, // hover mode: horizontal nose direction (world unit vector)
+    landed: null, // id of the body the ship is resting on
+    surface: null, // hover mode: { body, alt, vs, hs, slope, landed } for the HUD
   };
 }
 
@@ -229,9 +236,50 @@ const clamp1 = (v) => Math.max(-1, Math.min(1, v || 0));
 //           destroyed: [{ field, rock }] }.
 export function step(state, input, dt, bodies = BODIES) {
   const ship = state.ship;
-  const events = { arrived: [], impacts: [], destroyed: [] };
+  const events = { arrived: [], impacts: [], destroyed: [], touchdowns: [] };
   if (!state.destroyed) Object.assign(state, sessionState());
+  if (!state.landed) state.landed = new Set();
 
+  state.stats.playSeconds += dt;
+  ship.field = null;
+
+  // Hover mode near a landable surface; cruise everywhere else.
+  const lb = landingBody(ship, bodies);
+  const ground = lb ? groundBelow(lb, scale(relTo(ship, lb), -1)) : null;
+  if (ship.mode !== "hover" && ground && ground.alt < hoverAlt(lb)) enterHover(ship, ground);
+  else if (ship.mode === "hover" && (!ground || ground.alt > hoverAlt(lb) * HOVER_EXIT)) leaveHover(ship);
+  if (ship.mode === "hover") hoverStep(state, input, dt, events, ground);
+  else cruiseStep(state, input, dt, events, bodies);
+  ship.surface = ground && ship.mode === "hover" ? surfaceInfo(ship, ground) : null;
+
+  // --- bodies: no passing through surfaces; arrivals
+  for (const b of bodies) {
+    const r = relTo(ship, b);
+    const d = len(r);
+    if (d < arrivalRadius(b) && !state.visited.has(b.id)) {
+      state.visited.add(b.id);
+      events.arrived.push(b);
+    }
+    // Landable bodies: hover mode owns the ground; in cruise, stay above the highest terrain.
+    if (landable(b) && ship.mode === "hover") continue;
+    const floor = landable(b) ? b.radius + reliefOf(b) * 1.5 : b.radius * 1.002 + SHIP_RADIUS;
+    if (d < floor) {
+      // Hit the surface: slide around it instead of passing through.
+      const out = d > 0 ? scale(r, -1 / d) : upOf(ship);
+      ship.pos = add(ship.pos, scale(out, floor - d));
+      const vn = dot(ship.velDir, out);
+      if (vn < 0) ship.velDir = norm(sub(ship.velDir, scale(out, vn)));
+    }
+  }
+  rebase(ship);
+  fireLaser(state, !!input.fire, dt, events);
+  return events;
+}
+
+// Cruise: free attitude, velocity along the nose (with flight-assist lag), well-limited drive,
+// asteroid collisions.
+function cruiseStep(state, input, dt, events, bodies) {
+  const ship = state.ship;
   // --- attitude
   let pitch = clamp1(input.pitch);
   let yaw = clamp1(input.yaw);
@@ -272,7 +320,6 @@ export function step(state, input, dt, bodies = BODIES) {
   const p0 = ship.pos;
   let p1 = add(p0, scale(ship.velDir, ship.speed * dt));
   ship.hitCooldown = Math.max(0, ship.hitCooldown - dt);
-  ship.field = null;
   for (const { field, distance } of fieldsNear(ship, ship.speed * dt + MAX_ROCK + SHIP_RADIUS)) {
     if (distance < 0) ship.field = ship.field ?? field.id;
     const hit = sweep(field, toFieldLocal(field, p0), toFieldLocal(field, p1), SHIP_RADIUS, state.destroyed);
@@ -298,31 +345,9 @@ export function step(state, input, dt, bodies = BODIES) {
     }
     break;
   }
-  const moved = len(sub(p1, p0));
+  state.stats.distanceKm += len(sub(p1, p0));
   ship.pos = p1;
-  state.stats.distanceKm += moved;
-  state.stats.playSeconds += dt;
 
-  // --- bodies: no passing through surfaces; arrivals
-  for (const b of bodies) {
-    const r = relTo(ship, b);
-    const d = len(r);
-    const floor = b.radius * 1.002 + SHIP_RADIUS;
-    if (d < floor) {
-      // Hit the surface: slide around it instead of passing through.
-      const out = d > 0 ? scale(r, -1 / d) : upOf(ship);
-      ship.pos = add(ship.pos, scale(out, floor - d));
-      const vn = dot(ship.velDir, out);
-      if (vn < 0) ship.velDir = norm(sub(ship.velDir, scale(out, vn)));
-    }
-    if (d < arrivalRadius(b) && !state.visited.has(b.id)) {
-      state.visited.add(b.id);
-      events.arrived.push(b);
-    }
-  }
-  rebase(ship);
-  fireLaser(state, !!input.fire, dt, events);
-  return events;
 }
 
 // First rock along the nose within LASER_RANGE, or null:
@@ -372,6 +397,155 @@ function fireLaser(state, trigger, dt, events) {
   }
 }
 
+// --- hover mode and landing ---------------------------------------------------------
+//
+// Within hoverAlt of a landable body's terrain the ship flies like a VTOL lander: it holds
+// itself level (up = local vertical), W/S fly forward/back, Q/E (roll input) strafe, the
+// pitch input (mouse up/down) commands climb/descent, yaw turns. Flight assist holds the
+// commanded velocity against real surface gravity; climb authority is thrust minus gravity.
+// Descent is automatically slowed near the ground unless boosting. A touchdown is safe below
+// TOUCH_VS vertical and TOUCH_HS horizontal on slopes up to TOUCH_SLOPE; anything harder bounces.
+
+export const HOVER_EXIT = 1.25; // leave hover above hoverAlt × this (hysteresis)
+export const hoverAlt = (b) => Math.min(30, Math.max(8, 0.1 * b.radius)); // km
+export const HOVER_H_MAX = 0.3; // km/s horizontal (boost: ×5)
+export const HOVER_H_ACC = 0.06; // km/s² (boost: ×5)
+export const HOVER_V_MAX = 0.12; // km/s vertical (boost: ×4)
+export const HOVER_THRUST = 0.04; // km/s² vertical thrust authority (gravity is subtracted)
+export const HOVER_YAW = 0.9; // rad/s
+export const DESCENT_ASSIST = 0.4; // max descent (km/s) per km of altitude, unless boosting
+export const GEAR_HEIGHT = 0.012; // km from the ship's centre to the ground when resting on its legs
+export const TOUCH_VS = 0.004; // km/s
+export const TOUCH_HS = 0.006; // km/s
+export const TOUCH_SLOPE = 25 * (Math.PI / 180);
+const MAX_TILT = 20 * (Math.PI / 180); // cosmetic lean into horizontal acceleration
+
+// Nearest landable body in the ship's system whose terrain could be within hover range.
+export function landingBody(ship, bodies = BODIES) {
+  let best = null;
+  let bestD = Infinity;
+  for (const b of LANDABLE) {
+    if (b.sys !== ship.sys || !bodies.includes(b)) continue;
+    const d = len(relTo(ship, b)) - b.radius;
+    if (d < hoverAlt(b) * HOVER_EXIT + reliefOf(b) && d < bestD) {
+      bestD = d;
+      best = b;
+    }
+  }
+  return best;
+}
+
+const horizontal = (v, up) => sub(v, scale(up, dot(v, up)));
+
+function enterHover(ship, ground) {
+  ship.mode = "hover";
+  ship.vel = scale(ship.velDir, ship.speed);
+  const h = horizontal(forwardOf(ship), ground.up);
+  ship.heading = len(h) > 1e-6 ? norm(h) : norm(horizontal(upOf(ship), ground.up));
+  if (len(ship.heading) < 0.5) ship.heading = norm(horizontal([1, 0, 0], ground.up));
+}
+
+function leaveHover(ship) {
+  ship.mode = "cruise";
+  ship.speed = len(ship.vel);
+  ship.velDir = ship.speed > 1e-9 ? norm(ship.vel) : forwardOf(ship);
+  ship.landed = null;
+}
+
+function surfaceInfo(ship, g) {
+  const vs = dot(ship.vel, g.up);
+  return { body: g.body.id, alt: g.alt - GEAR_HEIGHT, vs, hs: len(sub(ship.vel, scale(g.up, vs))), slope: g.slope, landed: ship.landed };
+}
+
+const approach = (v, target, maxStep) => v + Math.max(-maxStep, Math.min(maxStep, target - v));
+
+function hoverStep(state, input, dt, events, g) {
+  const ship = state.ship;
+  const up = g.up;
+  const gAcc = gravityOf(g.body) / 1000; // km/s²
+  const boost = !!input.boost;
+  const yaw = clamp1(input.yaw);
+  ship.heading = norm(horizontal(qrot(qaxis(up, -yaw * HOVER_YAW * dt), ship.heading), up));
+  const right = norm([ship.heading[1] * up[2] - ship.heading[2] * up[1], ship.heading[2] * up[0] - ship.heading[0] * up[2], ship.heading[0] * up[1] - ship.heading[1] * up[0]]);
+
+  // Commanded velocity.
+  const fwdCmd = input.stop ? 0 : (input.thrust ? 1 : 0) - (input.brake ? 1 : 0);
+  const sideCmd = input.stop ? 0 : clamp1(input.roll);
+  const hMax = HOVER_H_MAX * (boost ? 5 : 1);
+  const wantH = add(scale(ship.heading, fwdCmd * hMax), scale(right, sideCmd * hMax));
+  let vsCmd = input.stop ? 0 : clamp1(input.pitch) * HOVER_V_MAX * (boost ? 4 : 1);
+  if (!boost) vsCmd = Math.max(vsCmd, -Math.max(TOUCH_VS * 0.6, Math.max(0, g.alt - GEAR_HEIGHT) * DESCENT_ASSIST));
+
+  // Taking off from the ground needs a climb command.
+  if (ship.landed) {
+    if (vsCmd <= 0) {
+      ship.vel = [0, 0, 0];
+      ship.rates = [0, -yaw * HOVER_YAW, 0];
+      settleAttitude(ship, up, [0, 0, 0], dt);
+      ship.speed = 0;
+      return;
+    }
+    ship.landed = null;
+  }
+
+  // Horizontal: accelerate towards the command. Vertical: thrust minus gravity.
+  const vs = dot(ship.vel, up);
+  const vh = sub(ship.vel, scale(up, vs));
+  const hAcc = HOVER_H_ACC * (boost ? 5 : 1) * (input.stop ? 2 : 1);
+  const dv = sub(wantH, vh);
+  const dvl = len(dv);
+  const stepH = dvl > hAcc * dt ? scale(dv, (hAcc * dt) / dvl) : dv;
+  const accUp = HOVER_THRUST * (boost ? 3 : 1) - gAcc; // best climb acceleration
+  const accDown = HOVER_THRUST + gAcc; // best descent acceleration (thrust down + gravity)
+  const vsNew = vs + Math.max(-accDown * dt, Math.min(Math.max(0, accUp) * dt, vsCmd - vs));
+  ship.vel = add(add(vh, stepH), scale(up, vsNew));
+  settleAttitude(ship, up, scale(stepH, 1 / Math.max(dt, 1e-6)), dt);
+  ship.rates = [clamp1(input.pitch) * 0.3, -yaw * HOVER_YAW, -sideCmd * 0.3];
+
+  const p0 = ship.pos;
+  ship.pos = add(p0, scale(ship.vel, dt));
+  state.stats.distanceKm += len(scale(ship.vel, dt));
+  ship.speed = len(ship.vel);
+  ship.velDir = ship.speed > 1e-9 ? norm(ship.vel) : forwardOf(ship);
+  ship.cap = HOVER_H_MAX * 5;
+  ship.limited = false;
+
+  // Ground contact.
+  const g1 = groundBelow(g.body, scale(relTo(ship, g.body), -1));
+  if (g1.alt >= GEAR_HEIGHT) return;
+  const vDown = -dot(ship.vel, g1.up);
+  const hSpeed = len(horizontal(ship.vel, g1.up));
+  ship.pos = add(ship.pos, scale(g1.up, GEAR_HEIGHT - g1.alt));
+  const first = !state.landed.has(g.body.id);
+  if (vDown <= TOUCH_VS && hSpeed <= TOUCH_HS && g1.slope <= TOUCH_SLOPE) {
+    ship.vel = [0, 0, 0];
+    ship.speed = 0;
+    ship.landed = g.body.id;
+    state.landed.add(g.body.id);
+    events.touchdowns.push({ body: g.body, hard: false, first, vDown, slope: g1.slope });
+  } else {
+    // Bounce: lose most of the vertical speed and half the horizontal.
+    const vn = dot(ship.vel, g1.normal);
+    ship.vel = add(scale(horizontal(ship.vel, g1.up), 0.5), scale(g1.normal, Math.max(0.003, -vn * 0.3)));
+    state.stats.impacts = (state.stats.impacts ?? 0) + 1;
+    events.touchdowns.push({ body: g.body, hard: true, first: false, vDown, slope: g1.slope });
+  }
+}
+
+// Level the ship on the local vertical, leaning a little into horizontal acceleration.
+function settleAttitude(ship, up, accH, dt) {
+  const a = len(accH);
+  const tilt = Math.min(MAX_TILT, Math.atan2(a, 0.05));
+  const lean = a > 1e-9 ? scale(accH, Math.tan(tilt) / a) : [0, 0, 0];
+  const shipUp = norm(add(up, lean));
+  const want = lookQuat(norm(horizontal(ship.heading, shipUp)), shipUp);
+  // nlerp towards the target attitude, taking the short way round.
+  const q = ship.quat;
+  const sgn = q[0] * want[0] + q[1] * want[1] + q[2] * want[2] + q[3] * want[3] < 0 ? -1 : 1;
+  const k = 1 - Math.exp(-dt / 0.35);
+  ship.quat = qnorm(q.map((c, i) => c + (sgn * want[i] - c) * k));
+}
+
 // --- saves -----------------------------------------------------------------------
 
 export function toSave(state) {
@@ -382,6 +556,7 @@ export function toSave(state) {
     ship: { sys, pos: [...pos], quat: [...quat], speed },
     target_id: state.targetId,
     visited: [...state.visited],
+    landed: [...(state.landed ?? [])],
     stats: {
       distance_km: state.stats.distanceKm, play_seconds: state.stats.playSeconds,
       impacts: state.stats.impacts ?? 0, rocks_destroyed: state.stats.rocksDestroyed ?? 0,
@@ -397,6 +572,7 @@ function commonFromSave(save, fresh) {
   return {
     targetId: BODY_BY_ID[save.target_id] ? save.target_id : fresh.targetId,
     visited: new Set((save.visited ?? []).filter((id) => BODY_BY_ID[id])),
+    landed: new Set((save.landed ?? []).filter((id) => BODY_BY_ID[id] && landable(BODY_BY_ID[id]))),
     stats: {
       distanceKm: finite(save.stats?.distance_km, 0),
       playSeconds: finite(save.stats?.play_seconds, 0),
@@ -440,7 +616,8 @@ export function fromSave(save) {
   const fresh = newGame();
   if (!save) return fresh;
   if (save.schema_version === 1) return migrateV1(save);
-  if (save.schema_version !== SCHEMA_VERSION) return fresh;
+  // v2 -> v3 only added `landed` (absent in v2: nothing landed yet), so v2 reads as v3.
+  if (save.schema_version !== 2 && save.schema_version !== SCHEMA_VERSION) return fresh;
   const s = save.ship ?? {};
   const sys = BODY_BY_ID[s.sys]?.type === "star" ? s.sys : fresh.ship.sys;
   const pos = finiteVec(s.pos, 3, null);

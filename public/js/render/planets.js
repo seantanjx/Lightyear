@@ -3,6 +3,7 @@
 import * as THREE from "three";
 import { BODIES, BODY_BY_ID, KM_PER_AU, hash01 } from "../data.js";
 import { relTo } from "../sim.js";
+import { bodyFrame, landable, reliefOf } from "../terrain.js";
 import { ATMO_FRAG, ATMO_VERT } from "./shaders/atmosphere.js";
 import { KINDS, PLANET_FRAG, PLANET_VERT } from "./shaders/planet.js";
 import { RING_FRAG, RING_VERT } from "./shaders/rings.js";
@@ -86,7 +87,7 @@ export function createPlanets(R) {
     }));
     mesh.visible = false;
     group.add(mesh);
-    const v = { b, mesh, sunU, lightU, atmoMesh: null, ring: null, spinPhase: hash01(b.id + "/spin") * Math.PI * 2 };
+    const v = { b, mesh, sunU, lightU, atmoMesh: null, ring: null, landable: landable(b), spinPhase: hash01(b.id + "/spin") * Math.PI * 2 };
     if (atmo) {
       const c = new THREE.Color(atmo[0]);
       mesh.material.uniforms.uAtmo.value.set(c.r, c.g, c.b, atmo[1]);
@@ -135,7 +136,11 @@ export function createPlanets(R) {
   function orient(v, frame) {
     const b = v.b;
     _pole.set(b.pole[0], b.pole[1], b.pole[2]);
-    if (b.rotationHours === 0 && b.parent) {
+    if (v.landable) {
+      // Landable bodies do not spin: the terrain frame is fixed, and the terrain tiles use the same one.
+      const [fx, fy, fz] = bodyFrame(b);
+      v.mesh.quaternion.setFromRotationMatrix(_m.makeBasis(_x.set(...fx), _y.set(...fy), _z.set(...fz)));
+    } else if (b.rotationHours === 0 && b.parent) {
       const p = BODY_BY_ID[b.parent];
       _x.set(p.local[0] - b.local[0], p.local[1] - b.local[1], p.local[2] - b.local[2]).normalize();
       _x.addScaledVector(_pole, -_x.dot(_pole)).normalize();
@@ -203,9 +208,12 @@ export function createPlanets(R) {
             orient(v, frame);
             if (apx > (v.near ? 300 : 450) !== !!v.near) setGeometry(v, !v.near);
             else if (v.mesh.geometry !== (v.near ? R.sphere.near : R.sphere.geometry)) setGeometry(v, v.near);
+            // Terrain tiles take over from the sphere (cross-fading); under them the sphere sinks below the
+            // lowest ground so crater floors are not hidden by it.
+            const tf = v.landable ? R.terrainFade?.get(b.id) ?? 0 : 0;
             v.mesh.position.copy(_p);
-            v.mesh.scale.setScalar(b.radius * k);
-            v.mesh.visible = true;
+            v.mesh.scale.setScalar(b.radius * k * (tf > 0 ? 1 - 1.8 * reliefOf(b) / b.radius : 1));
+            v.mesh.visible = tf < 1;
             const u = v.mesh.material.uniforms;
             u.uTime.value = frame.time;
             setRotView(u.uRotView, v.mesh.quaternion);

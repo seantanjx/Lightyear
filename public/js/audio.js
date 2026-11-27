@@ -143,7 +143,28 @@ export function createAudio() {
     sizBP.connect(sizzle);
     sizzle.connect(master);
 
-    g = { master, engine, engLP, oscGain, whoosh, whBP, pad, laser, laserBP, lasOscs, sizzle };
+    // Hover thruster: breathy filtered noise (a wide bandpass plus a low rumble), silent until
+    // update via hover(); a slow flutter keeps it from sounding like a static hiss.
+    const hov = gain(0);
+    const hovBP = filter("bandpass", 700, 0.45);
+    loop(whiteBuf).connect(hovBP);
+    const hovAir = gain(0.55);
+    hovBP.connect(hovAir);
+    hovAir.connect(hov);
+    const hovLP = filter("lowpass", 180);
+    loop(brownBuffer(4)).connect(hovLP);
+    const hovRumble = gain(0.9);
+    hovLP.connect(hovRumble);
+    hovRumble.connect(hov);
+    const flutter = ctx.createOscillator();
+    flutter.frequency.value = 6.5;
+    const flutterG = gain(0.05);
+    flutter.connect(flutterG);
+    flutterG.connect(hovAir.gain);
+    flutter.start();
+    hov.connect(master);
+
+    g = { master, engine, engLP, oscGain, whoosh, whBP, pad, laser, laserBP, lasOscs, sizzle, hov, hovBP };
   }
 
   function env(node, t, peak, attack, decay) {
@@ -215,6 +236,70 @@ export function createAudio() {
         const k = 1 + 0.3 * clamp(heat, 0, 1);
         for (const [o, mult] of g.lasOscs) o.frequency.setTargetAtTime(330 * mult * k, t, 0.05);
         g.laserBP.frequency.setTargetAtTime(1400 * k, t, 0.05);
+      });
+    },
+    // Per frame: { active (hovering, engines lit), thrust (m/s^2, ~ gravity + climb command) }.
+    // 0 m/s^2 is a quiet idle, 40 m/s^2 (full climb authority) is a full roar.
+    hover({ active, thrust = 0 }) {
+      if (!g) return;
+      safe(() => {
+        const t = ctx.currentTime;
+        const k = Math.sqrt(clamp(thrust / 40, 0, 1));
+        const level = active ? 0.15 + 0.85 * k : 0;
+        g.hov.gain.setTargetAtTime(0.5 * level, t, active ? 0.12 : 0.25);
+        g.hovBP.frequency.setTargetAtTime(450 + 1500 * level, t, 0.15);
+      });
+    },
+    // Touchdown thump: a soft settle, or a hard crunch with noise and a deeper drop.
+    touchdown({ hard = false, vDown = 0 } = {}) {
+      if (!g) return;
+      safe(() => {
+        const t = ctx.currentTime;
+        const amp = hard ? clamp(0.6 + vDown * 1000 / 60, 0.6, 1) : 0.4;
+        tone(hard ? 95 : 70, t, hard ? 0.5 : 0.28, 0.9 * amp, "sine", 30);
+        const src = ctx.createBufferSource();
+        src.buffer = whiteBuf;
+        const lp = filter("lowpass", hard ? 1400 : 380);
+        lp.frequency.exponentialRampToValueAtTime(80, t + (hard ? 0.4 : 0.2));
+        const e = gain(0);
+        env(e, t, (hard ? 0.7 : 0.25) * amp, 0.004, hard ? 0.4 : 0.18);
+        src.connect(lp);
+        lp.connect(e);
+        e.connect(g.master);
+        src.start(t);
+        src.stop(t + 0.6);
+      });
+    },
+    // Landing gear servo: a short rising whirr with a latch click at the end.
+    gear() {
+      if (!g) return;
+      safe(() => {
+        const t = ctx.currentTime;
+        const dur = 0.7;
+        const o = ctx.createOscillator();
+        o.type = "sawtooth";
+        o.frequency.setValueAtTime(150, t);
+        o.frequency.linearRampToValueAtTime(260, t + dur);
+        const bp = filter("bandpass", 900, 2);
+        bp.frequency.linearRampToValueAtTime(1500, t + dur);
+        const e = gain(0);
+        e.gain.setValueAtTime(0.0001, t);
+        e.gain.linearRampToValueAtTime(0.09, t + 0.08);
+        e.gain.setValueAtTime(0.09, t + dur - 0.06);
+        e.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+        const vib = ctx.createOscillator();
+        vib.frequency.value = 34;
+        const vibG = gain(14);
+        vib.connect(vibG);
+        vibG.connect(o.frequency);
+        o.connect(bp);
+        bp.connect(e);
+        e.connect(g.master);
+        o.start(t);
+        vib.start(t);
+        o.stop(t + dur + 0.05);
+        vib.stop(t + dur + 0.05);
+        tone(420, t + dur - 0.02, 0.06, 0.08, "square", 260);
       });
     },
     // Soft double beep: the laser is about to shut off / has shut off.

@@ -1,15 +1,18 @@
 // Entry point: load the save, create the renderer, run the loop (input -> sim -> render -> HUD).
-import { BODIES } from "./data.js";
+import { BODIES, BODY_BY_ID } from "./data.js";
 import * as sim from "./sim.js";
 import * as store from "./save.js";
 import { createInput } from "./input.js";
-import { createHud } from "./hud.js";
+import { GEAR_ALT_KM, createHud } from "./hud.js";
+import { gravityOf } from "./terrain.js";
 import { createAudio } from "./audio.js";
 
 const AUTOSAVE_MS = 5000;
 const MAX_FRAME_DT = 0.1;
 const MAX_SUBSTEP = 1 / 60;
 const IDLE = { pitch: 0, yaw: 0, roll: 0, thrust: false, brake: false, boost: false, stop: false, align: false, fire: false };
+
+const HOVER_THRUST_MS2 = sim.HOVER_THRUST * 1000; // m/s^2, full climb authority
 
 const $ = (id) => document.getElementById(id);
 
@@ -201,7 +204,7 @@ async function boot() {
   let wasOverheated = false;
   let wasHeat = 0;
   const HEAT_WARN = 0.85;
-  const noEvents = () => ({ arrived: [], impacts: [], destroyed: [] });
+  const noEvents = () => ({ arrived: [], impacts: [], destroyed: [], touchdowns: [] });
 
   function frame(now) {
     requestAnimationFrame(frame);
@@ -219,6 +222,7 @@ async function boot() {
         ev.arrived.push(...e.arrived);
         ev.impacts.push(...e.impacts);
         ev.destroyed.push(...e.destroyed);
+        ev.touchdowns.push(...(e.touchdowns ?? []));
       }
     }
     const look = ctl?.look ?? { yaw: 0, pitch: 0 };
@@ -246,6 +250,8 @@ async function boot() {
     if (!paused && ((L.overheated && !wasOverheated) || (beamOn && L.heat >= HEAT_WARN && wasHeat < HEAT_WARN))) audio.warn();
     wasOverheated = L.overheated;
     wasHeat = L.heat;
+    for (const td of ev.touchdowns) audio.touchdown(td);
+    updateHoverAudio(ctl);
     audio.laser({ firing: beamOn, heat: L.heat, onRock: beamOn && !!L.hit });
     audio.update({
       thrust: !!(ctl?.thrust && !ctl?.brake),
@@ -253,6 +259,24 @@ async function boot() {
       speed: state.ship.speed,
       paused,
     });
+  }
+
+  // Hover thruster roar (thrust estimated as gravity + climb command) and the gear servo
+  // when the legs extend on the way down.
+  let gearDown = null; // null until the first frame, so loading mid-hover stays quiet
+  function updateHoverAudio(ctl) {
+    const S = state.ship.mode === "hover" ? state.ship.surface : null;
+    const active = !paused && !!S && !S.landed;
+    let thrust = 0;
+    if (active) {
+      const b = BODY_BY_ID[S.body];
+      const climb = Math.max(0, ctl?.pitch ?? 0) * HOVER_THRUST_MS2 * (ctl?.boost ? 3 : 1);
+      thrust = (b ? gravityOf(b) : 0) + climb;
+    }
+    audio.hover({ active, thrust });
+    const down = !!S && S.alt < GEAR_ALT_KM;
+    if (down && gearDown === false && !paused) audio.gear();
+    gearDown = down;
   }
 
   function saveStatusText() {

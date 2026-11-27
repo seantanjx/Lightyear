@@ -24,8 +24,11 @@ Browser-based space exploration game: fly a ship between real planets and exopla
 
 - `server.py`: static files + `GET/PUT/POST/DELETE /api/state` -> `data/save.json` (gitignored). Stdlib only.
 - Pure, no DOM, tested under node: `public/js/data.js` (the universe: real bodies, km, per-system local coords,
-  asteroid fields), `sim.js` (flight model + save format), `asteroids.js` (deterministic rocks, swept collision),
-  `vec.js` (float64 vector/quaternion maths).
+  asteroid fields), `sim.js` (flight model, hover/landing, laser, save format), `asteroids.js` (deterministic
+  rocks, swept collision), `terrain.js` (height/albedo of landable bodies), `vec.js` (float64 vector/quaternion maths).
+- `terrain.js` is the single source of truth for ground: the sim collides with it and the renderer's tile workers
+  build meshes from it. Never add a separate GLSL height function. It must stay continuous (a test checks it).
+  Landable bodies don't spin (fixed `bodyFrame`), so the ground under a landed ship stays put.
 - Browser: `render/` (Three.js scene, floating origin, log depth), `main.js` (loop), `hud.js`, `input.js`,
   `audio.js`, `save.js` (persistence), `format.js` (units).
 - `public/vendor/three/`: Three.js r170 + the addons it needs, vendored (no CDN at runtime). An importmap in
