@@ -1,73 +1,216 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { BODY_BY_ID, C_KM_S, KM_PER_LY } from "../public/js/data.js";
-import { bearingTo, fromSave, newGame, speedCap, step, surfaceDistance, toSave } from "../public/js/sim.js";
+import { readFileSync } from "node:fs";
+import { BODIES, BODY_BY_ID, C_KM_S, FIELD_BY_ID, KM_PER_LY } from "../public/js/data.js";
+import { density, fieldDistance, fromFieldLocal, rocksNear, sweep, toFieldLocal } from "../public/js/asteroids.js";
+import { dot, len, qrot, RIGHT, sub } from "../public/js/vec.js";
+import {
+  angleTo, forwardOf, fromSave, IMPACT_KEEP, lookQuat, newGame, relTo, speedCap, step, surfaceDistance, toSave, upOf,
+} from "../public/js/sim.js";
 
-const idle = { left: false, right: false, up: false, down: false, align: false };
+const idle = { pitch: 0, yaw: 0, roll: 0, thrust: false, brake: false, boost: false, stop: false, align: false };
 const run = (state, input, seconds, dt = 1 / 60) => {
-  const arrived = [];
-  for (let t = 0; t < seconds; t += dt) arrived.push(...step(state, { ...idle, ...input }, dt));
-  return arrived;
+  const ev = { arrived: [], impacts: [] };
+  for (let t = 0; t < seconds; t += dt) {
+    const e = step(state, { ...idle, ...input }, dt);
+    ev.arrived.push(...e.arrived);
+    ev.impacts.push(...e.impacts);
+  }
+  return ev;
 };
+const near = (a, b, eps) => assert.ok(Math.abs(a - b) <= eps, `${a} vs ${b}`);
 
-test("real distances: Proxima Centauri is 4.24 ly from the Sun", () => {
-  const p = BODY_BY_ID["proxima-centauri"];
-  assert.ok(Math.abs(Math.hypot(p.x, p.y) / KM_PER_LY - 4.24) < 1e-9);
+test("real distances in 3D: Proxima Centauri is 4.24 ly from the Sun, Kepler-452 1800 ly", () => {
+  near(len(BODY_BY_ID["proxima-centauri"].abs) / KM_PER_LY, 4.24, 1e-9);
+  near(len(BODY_BY_ID["kepler-452"].abs) / KM_PER_LY, 1800, 1e-6);
+  // Proxima is far south of the ecliptic (dec -62.7°): its world y (ecliptic north) is clearly negative.
+  assert.ok(BODY_BY_ID["proxima-centauri"].abs[1] < -0.3 * len(BODY_BY_ID["proxima-centauri"].abs));
 });
 
-test("thrust accelerates, brake stops", () => {
+test("every body sits in a system; moons orbit at their real distance", () => {
+  for (const b of BODIES) assert.equal(BODY_BY_ID[b.sys].type, "star", b.id);
+  near(len(sub(BODY_BY_ID.moon.local, BODY_BY_ID.earth.local)), 384_400, 1e-3);
+  near(len(sub(BODY_BY_ID.titan.local, BODY_BY_ID.saturn.local)), 1_221_870, 1e-3);
+});
+
+test("new game: 3,000 km above Earth, Earth below and ahead", () => {
   const s = newGame();
-  run(s, { up: true }, 3);
-  assert.ok(s.ship.speed > 5, `speed ${s.ship.speed}`);
-  run(s, { down: true }, 10);
-  assert.equal(s.ship.speed, 0);
+  near(surfaceDistance(s.ship, BODY_BY_ID.earth), 3000, 1e-3);
+  const down = relTo(s.ship, BODY_BY_ID.earth);
+  const away = down.map((c) => -c / len(down));
+  assert.ok(dot(upOf(s.ship), away) > 0.7, "roughly upright over Earth");
+  assert.ok(dot(forwardOf(s.ship), away) < -0.5, "nose pitched down towards the horizon");
+});
+
+test("thrust accelerates, boost is much faster, brake and all-stop stop", () => {
+  const a = newGame();
+  run(a, { thrust: true }, 3);
+  assert.ok(a.ship.speed > 50, `speed ${a.ship.speed}`);
+  const b = newGame();
+  run(b, { thrust: true, boost: true }, 3);
+  assert.ok(b.ship.speed > 20 * a.ship.speed || b.ship.limited, `boost ${b.ship.speed}`);
+  run(a, { brake: true }, 10);
+  assert.equal(a.ship.speed, 0);
+  run(b, { stop: true }, 4);
+  assert.equal(b.ship.speed, 0);
 });
 
 test("speed is capped by distance to the nearest surface", () => {
   const s = newGame();
-  run(s, { up: true }, 5);
-  assert.ok(s.ship.speed <= speedCap(s.ship) + 1e-6);
+  run(s, { thrust: true, boost: true }, 5);
+  assert.ok(s.ship.speed <= s.ship.cap + 1e-6); // cap evaluated where the step started
 });
 
 test("deep space allows faster than light", () => {
   const s = newGame();
-  s.ship.x = 2 * KM_PER_LY;
-  s.ship.y = -3 * KM_PER_LY;
-  run(s, { up: true }, 30);
-  assert.ok(s.ship.speed > C_KM_S, `speed ${s.ship.speed / C_KM_S} c`);
+  s.ship.pos = [2 * KM_PER_LY, 0.5 * KM_PER_LY, -3 * KM_PER_LY];
+  run(s, { thrust: true, boost: true }, 10);
+  assert.ok(s.ship.speed > 1000 * C_KM_S, `speed ${s.ship.speed / C_KM_S} c`);
 });
 
-test("can fly Earth to Proxima b in a few minutes with face-target", () => {
+test("rotation: yaw right turns the nose right, pitch up raises it", () => {
+  const a = newGame();
+  const right0 = qrot(a.ship.quat, RIGHT);
+  run(a, { yaw: 1 }, 0.5);
+  assert.ok(dot(forwardOf(a.ship), right0) > 0.2, "nose went right");
+  const b = newGame();
+  const up0 = upOf(b.ship);
+  run(b, { pitch: 1 }, 0.5);
+  assert.ok(dot(forwardOf(b.ship), up0) > 0.2, "nose rose");
+});
+
+test("auto-align points the nose at the target", () => {
+  const s = newGame();
+  s.targetId = "mars";
+  run(s, { align: true }, 6);
+  assert.ok(angleTo(s.ship, BODY_BY_ID.mars) < 0.01, `off by ${angleTo(s.ship, BODY_BY_ID.mars)}`);
+});
+
+test("can fly Earth to Proxima b in a few minutes with auto-align and boost", () => {
   const s = newGame();
   s.targetId = "proxima-b";
-  const arrived = run(s, { up: true, align: true }, 300, 1 / 30);
-  assert.ok(arrived.some((b) => b.id === "proxima-b"), `still ${surfaceDistance(s.ship, BODY_BY_ID["proxima-b"]) / KM_PER_LY} ly away`);
+  const ev = run(s, { thrust: true, boost: true, align: true }, 240, 1 / 30);
+  assert.ok(ev.arrived.some((b) => b.id === "proxima-b"), `still ${surfaceDistance(s.ship, BODY_BY_ID["proxima-b"]) / KM_PER_LY} ly away`);
+  assert.equal(s.ship.sys, "proxima-centauri", "rebased onto the local star");
+});
+
+test("precision: near Kepler-452 b the ship moves smoothly at 0.1 km/s", () => {
+  const s = newGame();
+  const p = BODY_BY_ID["kepler-452-b"];
+  s.ship.sys = p.sys;
+  s.ship.pos = [p.local[0] + p.radius + 500, p.local[1], p.local[2]];
+  s.ship.quat = lookQuat([0, 0, -1], [0, 1, 0]);
+  s.ship.velDir = forwardOf(s.ship);
+  s.ship.speed = 0.1;
+  const steps = [];
+  let prev = s.ship.pos;
+  for (let i = 0; i < 60; i++) {
+    step(s, idle, 1 / 60);
+    steps.push(len(sub(s.ship.pos, prev)));
+    prev = s.ship.pos;
+  }
+  for (const d of steps) near(d, 0.1 / 60, 1e-7); // 0.1 mm; absolute coordinates would step by ~4 km
 });
 
 test("the ship never ends up inside a body", () => {
   const s = newGame();
-  const earth = BODY_BY_ID.earth;
-  s.ship.heading = Math.atan2(earth.y - s.ship.y, earth.x - s.ship.x);
-  run(s, { up: true }, 20);
-  assert.ok(Math.hypot(s.ship.x - earth.x, s.ship.y - earth.y) >= earth.radius);
+  s.ship.quat = lookQuat(relTo(s.ship, BODY_BY_ID.earth), [0, 1, 0]);
+  s.ship.velDir = forwardOf(s.ship);
+  run(s, { thrust: true, boost: true }, 20);
+  assert.ok(len(relTo(s.ship, BODY_BY_ID.earth)) >= BODY_BY_ID.earth.radius);
 });
 
-test("bearingTo is signed and wrapped", () => {
-  const ship = { x: 0, y: 0, heading: 0 };
-  assert.ok(Math.abs(bearingTo(ship, { x: 0, y: 1 }) - Math.PI / 2) < 1e-12);
-  assert.ok(Math.abs(bearingTo({ ...ship, heading: 3 * Math.PI / 2 + 4 * Math.PI }, { x: 1, y: 0 }) - Math.PI / 2) < 1e-9);
+// --- asteroids ---------------------------------------------------------------------
+
+test("rock generation is deterministic and stays inside the field", () => {
+  const f = FIELD_BY_ID["ceres-field"];
+  const a = rocksNear(f, 0, [1000, 0, 0], 200);
+  const b = rocksNear(f, 0, [1000, 0, 0], 200);
+  assert.ok(a.length > 50, `only ${a.length} rocks`);
+  assert.deepEqual(a, b);
+  for (const r of a) assert.ok(fieldDistance(f, [r.x, r.y, r.z]) <= 0);
+  const ring = FIELD_BY_ID["saturn-rings"];
+  const rr = rocksNear(ring, 0, [100_000, 0, 0], 30);
+  assert.ok(rr.length > 50);
+  for (const r of rr) assert.ok(Math.abs(r.y) <= ring.halfThickness);
+  assert.equal(density(ring, [120_000, 0, 0]) < 0.05, true, "Cassini division is (nearly) empty");
 });
+
+test("field frames round-trip", () => {
+  const f = FIELD_BY_ID["saturn-rings"];
+  const p = [1.2e9, 3e5, -4e8];
+  const back = fromFieldLocal(f, toFieldLocal(f, p));
+  assert.ok(len(sub(back, p)) < 1e-3);
+});
+
+test("sweep finds the first rock on a path", () => {
+  const f = FIELD_BY_ID["ceres-field"];
+  const [rock] = rocksNear(f, 0, [2000, 0, 0], 100);
+  const p0 = [rock.x - 5, rock.y, rock.z];
+  const p1 = [rock.x + 5, rock.y, rock.z];
+  const hit = sweep(f, p0, p1, 0.035);
+  assert.ok(hit);
+  assert.ok(hit.t < 0.5);
+});
+
+test("asteroid fields slow the drive, and hitting a rock costs speed", () => {
+  const s = newGame();
+  const f = FIELD_BY_ID["ceres-field"];
+  // Inside the field, far from Ceres itself.
+  const startQ = [0, 0, 6000];
+  s.ship.pos = fromFieldLocal(f, startQ);
+  run(s, { thrust: true, boost: true }, 3);
+  assert.ok(s.ship.speed <= 120 + 1e-9, `field cap: ${s.ship.speed}`);
+  assert.equal(s.ship.field, "ceres-field");
+  // Aim straight at a nearby rock.
+  const [rock] = rocksNear(f, 0, startQ, 300).filter((r) => r.r > 1).sort((a, b) => b.r - a.r);
+  const here = toFieldLocal(f, s.ship.pos);
+  const aim = sub(fromFieldLocal(f, [rock.x, rock.y, rock.z]), s.ship.pos);
+  void here;
+  s.ship.quat = lookQuat(aim, [0, 1, 0]);
+  s.ship.velDir = forwardOf(s.ship);
+  s.ship.speed = 100;
+  const ev = run(s, { thrust: true }, len(aim) / 100 + 1);
+  assert.ok(ev.impacts.length >= 1, "hit something");
+  near(ev.impacts[0].speedAfter, ev.impacts[0].speedBefore * IMPACT_KEEP, 1e-9);
+  assert.equal(s.stats.impacts, ev.impacts.length);
+});
+
+// --- saves ---------------------------------------------------------------------------
 
 test("save round-trips and tolerates junk", () => {
   const s = newGame();
-  run(s, { up: true, right: true }, 2);
+  run(s, { thrust: true, yaw: 1, pitch: 0.3 }, 2);
   s.visited.add("mars");
+  s.settings.camera = "first";
   const back = fromSave(JSON.parse(JSON.stringify(toSave(s))));
-  assert.deepEqual(back.ship, { x: s.ship.x, y: s.ship.y, heading: s.ship.heading, speed: s.ship.speed });
+  assert.equal(back.ship.sys, s.ship.sys);
+  assert.deepEqual(back.ship.pos, s.ship.pos);
+  assert.ok(len(sub(back.ship.quat, s.ship.quat)) < 1e-12);
+  assert.equal(back.ship.speed, s.ship.speed);
   assert.ok(back.visited.has("mars"));
-  const junk = fromSave({ schema_version: 1, ship: { x: "nope" }, target_id: "atlantis", visited: ["zzz"] });
-  assert.equal(junk.targetId, "mars");
+  assert.equal(back.settings.camera, "first");
+  const junk = fromSave({ schema_version: 2, ship: { sys: "atlantis", pos: "nope" }, target_id: "atlantis", visited: ["zzz"] });
+  assert.equal(junk.targetId, "moon");
   assert.equal(junk.visited.size, 0);
-  assert.ok(Number.isFinite(junk.ship.x));
-  assert.equal(fromSave({ schema_version: 99 }).targetId, "mars");
+  assert.ok(junk.ship.pos.every(Number.isFinite));
+});
+
+test("a real v1 save migrates without losing progress", () => {
+  const v1 = JSON.parse(readFileSync(new URL("./fixtures/save_v1.json", import.meta.url)));
+  const s = fromSave(v1);
+  assert.deepEqual([...s.visited].sort(), [...v1.visited].sort());
+  assert.equal(s.targetId, v1.target_id);
+  near(s.stats.distanceKm, v1.stats.distance_km, 1e-6);
+  near(s.stats.playSeconds, v1.stats.play_seconds, 1e-6);
+  // It was ~3.6 million km from the Sun in v1; it should be the same distance from the Sun now.
+  near(len(relTo(s.ship, BODY_BY_ID.sun)), Math.hypot(v1.ship.x, v1.ship.y), 1);
+  assert.equal(toSave(s).schema_version, 2);
+});
+
+test("auto-align steers around a planet in the way (Ceres is behind Earth at the start)", () => {
+  const s = newGame();
+  s.targetId = "ceres";
+  const ev = run(s, { thrust: true, boost: true, align: true }, 60, 1 / 30);
+  assert.ok(ev.arrived.some((b) => b.id === "ceres"));
 });

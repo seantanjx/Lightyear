@@ -42,8 +42,37 @@ export function duration(s) {
   return `${num(days / 365.25)} years`;
 }
 
-export function bearing(rad) {
+// Angle in radians -> "12.3°" (one decimal under 10°).
+export function angleDeg(rad) {
   const deg = (rad * 180) / Math.PI;
-  if (Math.abs(deg) < 0.5) return "dead ahead";
-  return `${Math.abs(deg).toFixed(Math.abs(deg) < 10 ? 1 : 0)}° ${deg > 0 ? "right" : "left"}`;
+  return `${deg.toFixed(deg < 10 ? 1 : 0)}°`;
+}
+
+// Reference speeds (km/s), ascending.
+export const REFERENCE_SPEEDS = [
+  { name: "LEO orbital speed", kmS: 7.8 },
+  { name: "Earth escape velocity", kmS: 11.2 },
+  { name: "Voyager 1", kmS: 17 },
+  { name: "Earth around the Sun", kmS: 29.8 },
+  { name: "Parker Solar Probe", kmS: 192 }, // fastest human-made object (2024)
+  { name: "light", kmS: C_KM_S },
+];
+
+function multiplier(m) {
+  if (m >= 1e6) return sci(m);
+  if (m >= 100) return Math.round(m).toLocaleString("en-US");
+  if (m >= 10) return m.toFixed(0);
+  if (m >= 1) return m.toFixed(1);
+  return m.toFixed(2);
+}
+
+// "≈ 3.1× Parker Solar Probe": compares against the largest reference speed at or below
+// `kmS` (below LEO speed, against LEO speed; from 0.1 c up, against light). "" when the
+// ship is too slow for a comparison to mean anything.
+export function compareSpeed(kmS) {
+  if (!(kmS >= 0.1)) return "";
+  let ref = REFERENCE_SPEEDS[0];
+  if (kmS >= 0.1 * C_KM_S) ref = REFERENCE_SPEEDS.at(-1);
+  else for (const r of REFERENCE_SPEEDS.slice(0, -1)) if (kmS >= r.kmS) ref = r;
+  return `≈ ${multiplier(kmS / ref.kmS)}× ${ref.name}`;
 }

@@ -73,12 +73,41 @@ export function saveBeacon(save) {
   try {
     localStorage.setItem(LOCAL_KEY, JSON.stringify(save));
   } catch {}
-  navigator.sendBeacon(URL, new Blob([JSON.stringify(save)], { type: "application/json" }));
+  try {
+    navigator.sendBeacon(URL, new Blob([JSON.stringify(save)], { type: "application/json" }));
+  } catch {}
 }
 
 export async function reset() {
   localStorage.removeItem(LOCAL_KEY);
   try {
     await fetch(URL, { method: "DELETE" });
+  } catch {}
+}
+
+// --- device-local settings (not part of the game save) -------------------------------
+
+const SETTINGS_KEY = "lightyear.settings";
+export const SETTINGS_DEFAULTS = { sensitivity: 1, invertY: false, quality: "auto", volume: 0.7, muted: false };
+
+export function loadSettings() {
+  try {
+    const s = JSON.parse(localStorage.getItem(SETTINGS_KEY)) ?? {};
+    const num = (v, lo, hi, d) => (Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d);
+    return {
+      sensitivity: num(s.sensitivity, 0.2, 3, SETTINGS_DEFAULTS.sensitivity),
+      invertY: s.invertY === true,
+      quality: ["low", "medium", "high", "auto"].includes(s.quality) ? s.quality : SETTINGS_DEFAULTS.quality,
+      volume: num(s.volume, 0, 1, SETTINGS_DEFAULTS.volume),
+      muted: s.muted === true,
+    };
+  } catch {
+    return { ...SETTINGS_DEFAULTS };
+  }
+}
+
+export function saveSettings(settings) {
+  try {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
   } catch {}
 }

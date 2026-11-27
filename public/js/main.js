@@ -1,201 +1,283 @@
-import { BODIES, BODY_BY_ID, C_KM_S } from "./data.js";
-import * as fmt from "./format.js";
-import { render, scaleBar, targetKmPerPx, ZOOM_MAX, ZOOM_MIN } from "./render.js";
+// Entry point: load the save, create the renderer, run the loop (input -> sim -> render -> HUD).
+import { BODIES } from "./data.js";
+import * as sim from "./sim.js";
 import * as store from "./save.js";
-import { bearingTo, fromSave, nearestBody, newGame, speedCap, step, surfaceDistance, toSave } from "./sim.js";
+import { createInput } from "./input.js";
+import { createHud } from "./hud.js";
+import { createAudio } from "./audio.js";
 
 const AUTOSAVE_MS = 5000;
-const SPEED_BAR_MAX = Math.log10(1e11 * C_KM_S); // bar spans 1 km/s .. 10^11 c
+const MAX_FRAME_DT = 0.1;
+const MAX_SUBSTEP = 1 / 60;
+const IDLE = { pitch: 0, yaw: 0, roll: 0, thrust: false, brake: false, boost: false, stop: false, align: false };
 
 const $ = (id) => document.getElementById(id);
-const canvas = $("view");
-const ctx = canvas.getContext("2d");
-let W = 0;
-let H = 0;
 
-function resize() {
-  const dpr = window.devicePixelRatio || 1;
-  W = window.innerWidth;
-  H = window.innerHeight;
-  canvas.width = Math.round(W * dpr);
-  canvas.height = Math.round(H * dpr);
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-}
-window.addEventListener("resize", resize);
-resize();
+async function boot() {
+  const settings = store.loadSettings();
+  const audio = createAudio();
+  audio.setVolume(settings.volume);
+  audio.setMuted(settings.muted);
 
-// --- input --------------------------------------------------------------------
+  // Save: server is the source of truth. A save from a newer client is never overwritten.
+  const saved = await store.load();
+  let readOnly = sim.isNewerSchema(saved);
+  let state = sim.fromSave(saved);
 
-const input = { left: false, right: false, up: false, down: false, align: false };
-const KEYMAP = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down", KeyF: "align" };
-
-let state = newGame();
-const view = { logKmPx: Math.log(targetKmPerPx(state)) };
-
-function setZoom(f) {
-  state.zoomFactor = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, f));
-}
-
-function cycleTarget(dir) {
-  const ship = state.ship;
-  const order = [...BODIES].sort((a, b) => surfaceDistance(ship, a) - surfaceDistance(ship, b));
-  const i = order.findIndex((b) => b.id === state.targetId);
-  state.targetId = order[(i + dir + order.length) % order.length].id;
-  renderNavList(true);
-}
-
-window.addEventListener("keydown", (e) => {
-  if (KEYMAP[e.code]) {
-    input[KEYMAP[e.code]] = true;
-    e.preventDefault();
+  const canvas = $("view");
+  let renderer;
+  try {
+    const mod = await import("./render/index.js");
+    renderer = await mod.createRenderer(canvas, { quality: settings.quality });
+  } catch (e) {
+    console.error("renderer failed to start", e);
+    hud0Error(`Renderer failed to start: ${e?.message ?? e}`);
     return;
   }
-  if (e.code === "Tab") {
-    e.preventDefault();
-    cycleTarget(e.shiftKey ? -1 : 1);
-  } else if (e.key === "+" || e.key === "=") setZoom(state.zoomFactor / 1.25);
-  else if (e.key === "-" || e.key === "_") setZoom(state.zoomFactor * 1.25);
-  else if (e.key === "0") setZoom(1);
-  else if (e.code === "KeyN") $("nav").classList.toggle("hidden");
-});
-window.addEventListener("keyup", (e) => {
-  if (KEYMAP[e.code]) input[KEYMAP[e.code]] = false;
-});
-window.addEventListener("blur", () => Object.keys(input).forEach((k) => (input[k] = false)));
-canvas.addEventListener("wheel", (e) => {
-  e.preventDefault();
-  setZoom(state.zoomFactor * 1.15 ** Math.sign(e.deltaY));
-}, { passive: false });
+  renderer.setQuality(settings.quality);
+  renderer.setOption("orbits", true);
 
-// --- HUD ------------------------------------------------------------------------
+  let started = false;
+  let paused = true;
+  let pausedAt = 0;
+  let orbits = true;
 
-let toastTimer = 0;
-function toast(msg) {
-  const t = $("toast");
-  t.textContent = msg;
-  t.hidden = false;
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => (t.hidden = true), 4000);
-}
+  const input = createInput({
+    target: canvas,
+    enabled: () => started && !paused,
+    onAction: handleAction,
+    onLock: (locked) => {
+      if (!locked && started && !paused) pause();
+    },
+    onLockError: () => {}, // run unlocked; a later click on the view retries
+  });
+  input.settings.sensitivity = settings.sensitivity;
+  input.settings.invertY = settings.invertY;
 
-let navOrderKey = "";
-function renderNavList(force = false) {
-  const ship = state.ship;
-  const stars = BODIES.filter((b) => b.type === "star").sort((a, b) => surfaceDistance(ship, a) - surfaceDistance(ship, b));
-  const rows = [];
-  for (const star of stars) {
-    rows.push({ b: star, cls: "sys" });
-    BODIES.filter((b) => b.system === star.system && b !== star)
-      .sort((a, b) => a.orbit - b.orbit || a.name.localeCompare(b.name))
-      .forEach((b) => rows.push({ b, cls: "planet" }));
+  const hud = createHud({
+    overlay: $("overlay"),
+    actions: {
+      setTarget: (id) => setTarget(id),
+      newGame: () => newGame(),
+      resume: () => resume(),
+    },
+    onSetting: applySetting,
+  });
+  hud.syncSettings(settings, state.settings.camera);
+  if (readOnly) {
+    hud.setBanner("This save was written by a newer version of Lightyear. Running read-only: your progress will not be saved.");
   }
-  const key = rows.map((r) => r.b.id).join() + state.targetId + state.visited.size;
-  const list = $("n-list");
-  if (force || key !== navOrderKey) {
-    navOrderKey = key;
-    list.replaceChildren(...rows.map(({ b, cls }) => {
-      const li = document.createElement("li");
-      li.className = cls + (b.id === state.targetId ? " active" : "") + (state.visited.has(b.id) ? " visited" : "");
-      li.dataset.id = b.id;
-      li.innerHTML = `<span class="n"></span><span class="d"></span>`;
-      li.querySelector(".n").textContent = cls === "sys" && b.system !== "Solar System" ? b.system : b.name;
-      li.addEventListener("click", () => {
-        state.targetId = b.id;
-        renderNavList(true);
-      });
-      return li;
-    }));
+
+  // --- targets / settings / actions -----------------------------------------------------
+
+  function setTarget(id) {
+    if (state.targetId === id) return;
+    state.targetId = id;
+    audio.blip();
   }
-  for (const li of list.children) li.querySelector(".d").textContent = fmt.distance(surfaceDistance(ship, BODY_BY_ID[li.dataset.id]));
-}
 
-function updateHud(nearest) {
-  const ship = state.ship;
-  const target = BODY_BY_ID[state.targetId];
-  const d = surfaceDistance(ship, target);
-  $("t-name").textContent = target.name;
-  $("t-kind").textContent = `${target.type}${target.type === "star" ? "" : ` · ${target.system}`}${state.visited.has(target.id) ? " · visited" : ""}`;
-  $("t-dist").textContent = fmt.distance(d);
-  $("t-bearing").textContent = fmt.bearing(bearingTo(ship, target));
-  $("t-eta").textContent = ship.speed > 0 ? `${fmt.duration(d / ship.speed)} at this speed` : "—";
-
-  const [v, unit] = fmt.speedParts(ship.speed);
-  $("s-value").textContent = v;
-  $("s-unit").textContent = unit;
-  $("s-sub").textContent = fmt.speedSecondary(ship.speed);
-  $("s-limit").hidden = !ship.limited;
-  const cap = speedCap(ship);
-  const pct = (kmS) => `${Math.min(100, Math.max(0, (Math.log10(Math.max(kmS, 1)) / SPEED_BAR_MAX) * 100))}%`;
-  $("s-fill").style.width = pct(ship.speed);
-  $("s-cap").style.left = pct(cap);
-  $("s-capv").textContent = fmt.speedParts(cap).join(" ");
-
-  $("n-system").textContent = nearest.body.system;
-  $("n-stats").textContent = `${state.visited.size}/${BODIES.length} visited · ${fmt.distance(state.stats.distanceKm)} flown · ${fmt.duration(state.stats.playSeconds)} played`;
-  const saved = store.status.lastSavedAt ? new Date(store.status.lastSavedAt).toLocaleTimeString() : "—";
-  $("n-save").textContent = store.status.server === "ok" ? `saved ${saved}` : `server ${store.status.server}: saving locally`;
-  renderNavList();
-
-  const sb = scaleBar(view.kmPerPx);
-  $("scale-bar").style.width = `${sb.px}px`;
-  $("scale-label").textContent = sb.label;
-}
-
-// --- persistence -------------------------------------------------------------
-
-const autosave = () => store.save(toSave(state));
-const beacon = () => store.saveBeacon(toSave(state));
-window.addEventListener("pagehide", beacon);
-document.addEventListener("visibilitychange", () => document.visibilityState === "hidden" && beacon());
-
-$("new-game").addEventListener("click", async () => {
-  if (!confirm("Start a new game? Your current position and visited planets will be lost.")) return;
-  await store.reset();
-  state = newGame();
-  renderNavList(true);
-  autosave();
-});
-
-// --- loop ------------------------------------------------------------------------
-
-const insets = () => ({ left: 20, top: 20, bottom: 70, right: $("nav").classList.contains("hidden") ? 20 : 300 });
-// HUD panels that canvas labels must not hide behind (refreshed with the HUD).
-let obstacles = [];
-const measureObstacles = () =>
-  (obstacles = ["target", "speed", "toast"].map((id) => $(id)).filter((el) => !el.hidden)
-    .map((el) => el.getBoundingClientRect()).map((r) => ({ x: r.x - 6, y: r.y - 6, w: r.width + 12, h: r.height + 12 })));
-
-let last = performance.now();
-let hudAt = 0;
-function frame(now) {
-  const dt = Math.min(0.1, (now - last) / 1000);
-  last = now;
-  for (const b of step(state, input, dt)) toast(`Arrived at ${b.name}${b.type === "star" ? "" : ` · ${b.system}`}`);
-
-  // Ease the zoom in log space so speed changes don't jolt the view.
-  const want = Math.log(targetKmPerPx(state));
-  view.logKmPx += (want - view.logKmPx) * Math.min(1, dt * 4);
-  view.kmPerPx = Math.exp(view.logKmPx);
-
-  const nearest = nearestBody(state.ship);
-  render(ctx, W, H, state, view, input, nearest, insets(), obstacles, now / 1000, dt);
-  if (now - hudAt > 100) {
-    hudAt = now;
-    updateHud(nearest);
-    measureObstacles();
+  function cycleTarget(dir) {
+    const ship = state.ship;
+    const order = [...BODIES].sort((a, b) => sim.surfaceDistance(ship, a) - sim.surfaceDistance(ship, b));
+    const i = order.findIndex((b) => b.id === state.targetId);
+    setTarget(order[(i + dir + order.length) % order.length].id);
   }
+
+  function applySetting(key, value) {
+    if (key === "camera") {
+      state.settings.camera = value === "first" ? "first" : "third";
+      return;
+    }
+    settings[key] = value;
+    if (key === "sensitivity") input.settings.sensitivity = value;
+    else if (key === "invertY") input.settings.invertY = value;
+    else if (key === "quality") renderer.setQuality(value);
+    else if (key === "volume") {
+      settings.muted = false;
+      audio.setMuted(false);
+      audio.setVolume(value);
+    }
+    store.saveSettings(settings);
+  }
+
+  function handleAction(name, arg) {
+    switch (name) {
+      case "target": return cycleTarget(arg);
+      case "camera": {
+        state.settings.camera = state.settings.camera === "first" ? "third" : "first";
+        hud.syncSettings(settings, state.settings.camera);
+        return;
+      }
+      case "nav": return hud.toggleNav();
+      case "orbits": {
+        orbits = !orbits;
+        renderer.setOption("orbits", orbits);
+        return hud.toast(`Orbit lines ${orbits ? "on" : "off"}`);
+      }
+      case "hud": return hud.toggleHidden();
+      case "mute": {
+        settings.muted = !settings.muted;
+        audio.setMuted(settings.muted);
+        store.saveSettings(settings);
+        hud.syncSettings(settings, state.settings.camera);
+        return hud.toast(settings.muted ? "Sound off" : "Sound on");
+      }
+      case "stats": return hud.toggleStats();
+      case "escape": {
+        if (!started) return;
+        if (!paused) pause();
+        else if (performance.now() - pausedAt > 400) resume();
+        return;
+      }
+    }
+  }
+
+  function resume({ lock = true } = {}) {
+    started = true;
+    paused = false;
+    hud.showStart(false);
+    hud.showPause(false);
+    document.activeElement?.blur?.();
+    audio.init();
+    audio.resume();
+    last = performance.now();
+    if (lock) input.requestLock();
+  }
+
+  function pause() {
+    if (paused) return;
+    paused = true;
+    pausedAt = performance.now();
+    input.releaseAll();
+    input.exitLock();
+    hud.syncSettings(settings, state.settings.camera);
+    hud.showPause(true);
+    persist();
+  }
+
+  async function newGame() {
+    const warn = readOnly
+      ? "This save was written by a newer version of Lightyear. Starting a new game will ERASE it. Continue?"
+      : "Start a new game? Your current position and visited planets will be lost.";
+    if (!confirm(warn)) return;
+    await store.reset();
+    const camera = state.settings.camera;
+    state = sim.newGame();
+    state.settings.camera = camera;
+    readOnly = false;
+    hud.setBanner(null);
+    hud.resetTransient();
+    lastTarget = state.targetId;
+    persist();
+  }
+
+  // --- persistence ----------------------------------------------------------------------
+  function persist() {
+    if (!readOnly && started) store.save(sim.toSave(state));
+  }
+  function beacon() {
+    if (!readOnly && started) store.saveBeacon(sim.toSave(state));
+  }
+  window.addEventListener("pagehide", beacon);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") {
+      beacon();
+      if (started && !paused) pause();
+    }
+  });
+  setInterval(() => {
+    if (!paused) persist();
+  }, AUTOSAVE_MS);
+  // A fresh install has no server save yet: write the starting state once the player starts.
+
+  window.addEventListener("resize", () => {
+    renderer.resize();
+    hud.resize();
+  });
+
+  // --- loop -----------------------------------------------------------------------------
+  let last = performance.now();
+  let lastTarget = state.targetId;
+  const noEvents = () => ({ arrived: [], impacts: [] });
+
+  function frame(now) {
+    requestAnimationFrame(frame);
+    const dt = Math.min(MAX_FRAME_DT, Math.max(0, (now - last) / 1000));
+    last = now;
+    const ev = noEvents();
+    let ctl = null;
+    let simInput = IDLE;
+    if (!paused) {
+      ctl = input.frame(dt);
+      simInput = ctl;
+      const n = Math.max(1, Math.ceil(dt / MAX_SUBSTEP));
+      for (let i = 0; i < n; i++) {
+        const e = sim.step(state, simInput, dt / n);
+        ev.arrived.push(...e.arrived);
+        ev.impacts.push(...e.impacts);
+      }
+    }
+    const look = ctl?.look ?? { yaw: 0, pitch: 0 };
+    renderer.frame(state, {
+      dt: paused ? 0 : dt,
+      time: now / 1000,
+      input: simInput,
+      camera: state.settings.camera,
+      look,
+      events: ev,
+    });
+    hud.update(state, ev, renderer, {
+      now: now / 1000,
+      stick: ctl?.stick ?? { x: 0, y: 0 },
+      locked: input.locked,
+      saveStatus: readOnly ? "read-only (newer save)" : saveStatusText(),
+    });
+
+    if (state.targetId !== lastTarget) lastTarget = state.targetId; // blip is played in setTarget
+    for (const im of ev.impacts) audio.impact(im.speedBefore);
+    if (ev.arrived.length) audio.chime();
+    audio.update({
+      thrust: !!(ctl?.thrust && !ctl?.brake),
+      boost: !!ctl?.boost,
+      speed: state.ship.speed,
+      paused,
+    });
+  }
+
+  function saveStatusText() {
+    const s = store.status;
+    if (s.server === "ok") return s.lastSavedAt ? `saved ${new Date(s.lastSavedAt).toLocaleTimeString()}` : "save: ok";
+    return `server ${s.server}: saving locally`;
+  }
+
+  window.__lightyear = {
+    get state() { return state; },
+    set state(s) { state = s; },
+    get renderer() { return renderer; },
+    get paused() { return paused; },
+    get started() { return started; },
+    get readOnly() { return readOnly; },
+    sim,
+    input,
+    hud,
+    audio,
+    store,
+    settings,
+    start: () => resume({ lock: false }),
+    pause,
+    resume,
+  };
   requestAnimationFrame(frame);
 }
 
-async function start() {
-  const saved = await store.load();
-  if (saved) state = fromSave(saved);
-  view.logKmPx = Math.log(targetKmPerPx(state));
-  view.kmPerPx = Math.exp(view.logKmPx);
-  renderNavList(true);
-  setInterval(autosave, AUTOSAVE_MS);
-  if (!saved) autosave();
-  window.__lightyear = { get state() { return state; }, view }; // for debugging and tests
-  requestAnimationFrame(frame);
+function hud0Error(msg) {
+  const b = $("banner");
+  b.hidden = false;
+  b.className = "error";
+  b.textContent = msg;
 }
-start();
+
+boot().catch((e) => {
+  console.error(e);
+  hud0Error(`Failed to start: ${e?.message ?? e}`);
+});

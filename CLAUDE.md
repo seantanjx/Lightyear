@@ -23,7 +23,15 @@ Browser-based space exploration game: fly a ship between real planets and exopla
 ## Layout
 
 - `server.py`: static files + `GET/PUT/POST/DELETE /api/state` -> `data/save.json` (gitignored). Stdlib only.
-- `public/js/data.js`: the universe (real bodies, km). `sim.js`: flight model + save format, pure, no DOM.
-  `render.js`: canvas. `main.js`: input, HUD, loop. `save.js`: persistence. `format.js`: units.
+- Pure, no DOM, tested under node: `public/js/data.js` (the universe: real bodies, km, per-system local coords,
+  asteroid fields), `sim.js` (flight model + save format), `asteroids.js` (deterministic rocks, swept collision),
+  `vec.js` (float64 vector/quaternion maths).
+- Browser: `render/` (Three.js scene, floating origin, log depth), `main.js` (loop), `hud.js`, `input.js`,
+  `audio.js`, `save.js` (persistence), `format.js` (units).
+- `public/vendor/three/`: Three.js r170 + the addons it needs, vendored (no CDN at runtime). An importmap in
+  `index.html` maps `three` and `three/addons/`.
+- Never store or render absolute coordinates: bodies and the ship are `sys` + local offset (float64 at 1800 ly
+  has ~4 km resolution). Use `relTo` / `relFrom` from `sim.js`.
+- Custom ShaderMaterials must include the `logdepthbuf_*` chunks (the renderer uses a logarithmic depth buffer).
 - Saves carry `schema_version` (`sim.js` `SCHEMA_VERSION`). Bump it and migrate in `fromSave` when the
-  shape changes; never silently drop a player's progress.
+  shape changes; never silently drop a player's progress (`tests/fixtures/` holds real old saves).

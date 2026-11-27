@@ -1,0 +1,578 @@
+// HUD: 2D overlay markers + DOM panels. Reads sim state, never writes it (target changes go
+// through actions.setTarget).
+import { BODIES, BODY_BY_ID, C_KM_S, FIELD_BY_ID, KM_PER_AU, R_EARTH, STAR_LIST } from "./data.js";
+import { fromFieldLocal, profileOf } from "./asteroids.js";
+import { angleTo, fieldsNear, forwardOf, relFrom, relTo, surfaceDistance } from "./sim.js";
+import { len, scale } from "./vec.js";
+import * as fmt from "./format.js";
+
+const MONO = 'ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace';
+const ACCENT = "#78e6ff";
+const WARN = "#ffb35c";
+const INK = "#e2ebf8";
+const NEAR_COUNT = 10;
+const FIELD_MARKER_KM = 2e6;
+const SPEED_BAR_MAX = Math.log10(1e11 * C_KM_S); // bar spans 1 km/s .. 10^11 c
+const DOM_MS = 100;
+const ARRIVAL_MS = 6000;
+
+export const CONTROLS = [
+  ["W / S", "thrust / brake"],
+  ["Shift", "boost (while thrusting)"],
+  ["X", "all-stop"],
+  ["Mouse", "steer (virtual stick)"],
+  ["A D · ← →", "yaw"],
+  ["↑ ↓", "pitch (↑ nose up)"],
+  ["Q E", "roll"],
+  ["F (hold)", "auto-align on target"],
+  ["Tab / ⇧Tab", "next / previous target"],
+  ["Right-drag / Alt", "free look"],
+  ["C", "camera 1st / 3rd"],
+  ["N", "navigation panel"],
+  ["O", "orbit lines"],
+  ["H", "hide HUD"],
+  ["M", "mute"],
+  ["`", "fps / stats"],
+  ["Esc", "pause"],
+  ["Gamepad", "sticks, RT/LT, A B X Y, LB/RB"],
+];
+
+const $ = (id) => document.getElementById(id);
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+
+function controlsTable(el) {
+  const dl = document.createElement("dl");
+  dl.style.display = "contents";
+  for (const [k, v] of CONTROLS) {
+    const dt = document.createElement("dt");
+    dt.textContent = k;
+    const dd = document.createElement("dd");
+    dd.textContent = v;
+    dl.append(dt, dd);
+  }
+  el.replaceChildren(dl);
+}
+
+export function createHud({ overlay, actions, onSetting }) {
+  const ctx = overlay.getContext("2d");
+  let W = 0;
+  let H = 0;
+  let prevField = null;
+  let lastDom = 0;
+  let hidden = false;
+  let arrivalTimer = 0;
+  let flashTimer = 0;
+  const cache = new Map(); // element -> last text, to skip redundant DOM writes
+
+  function resize() {
+    const dpr = window.devicePixelRatio || 1;
+    W = overlay.clientWidth || window.innerWidth;
+    H = overlay.clientHeight || window.innerHeight;
+    overlay.width = Math.round(W * dpr);
+    overlay.height = Math.round(H * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  resize();
+
+  const setText = (el, text) => {
+    if (cache.get(el) === text) return;
+    cache.set(el, text);
+    el.textContent = text;
+  };
+
+  // --- static DOM ---------------------------------------------------------------------
+  controlsTable($("start-controls"));
+  controlsTable($("pause-controls"));
+
+  const navRows = new Map(); // id -> { li, d } for the star-system list
+  for (const star of STAR_LIST) {
+    const { li, d } = makeRow(star);
+    navRows.set(star.id, { li, d });
+    $("n-star-list").append(li);
+  }
+  function makeRow(b) {
+    const li = document.createElement("li");
+    li.dataset.id = b.id;
+    const n = document.createElement("span");
+    n.className = "n";
+    n.textContent = b.type === "star" && b.id !== "sun" ? b.system : b.name;
+    const d = document.createElement("span");
+    d.className = "d";
+    li.append(n, d);
+    return { li, d };
+  }
+  for (const list of [$("n-near"), $("n-star-list")]) {
+    list.addEventListener("click", (e) => {
+      const li = e.target.closest("li");
+      if (li) actions.setTarget(li.dataset.id);
+    });
+  }
+  $("new-game").addEventListener("click", () => actions.newGame());
+  $("pause-new").addEventListener("click", () => actions.newGame());
+  $("resume").addEventListener("click", () => actions.resume());
+  $("start").addEventListener("click", () => actions.resume());
+
+  for (const [id, key, read] of [
+    ["set-sens", "sensitivity", (el) => Number(el.value)],
+    ["set-inv", "invertY", (el) => el.checked],
+    ["set-quality", "quality", (el) => el.value],
+    ["set-volume", "volume", (el) => Number(el.value)],
+    ["set-camera", "camera", (el) => el.value],
+  ]) {
+    $(id).addEventListener("input", (e) => {
+      const v = read(e.target);
+      if (key === "sensitivity") $("set-sens-v").textContent = v.toFixed(1);
+      if (key === "volume") $("set-volume-v").textContent = `${Math.round(v * 100)}%`;
+      onSetting(key, v);
+      e.target.blur?.();
+    });
+  }
+
+  function syncSettings(settings, camera) {
+    $("set-sens").value = settings.sensitivity;
+    $("set-sens-v").textContent = settings.sensitivity.toFixed(1);
+    $("set-inv").checked = settings.invertY;
+    $("set-quality").value = settings.quality;
+    $("set-volume").value = settings.muted ? 0 : settings.volume;
+    $("set-volume-v").textContent = `${Math.round((settings.muted ? 0 : settings.volume) * 100)}%`;
+    $("set-camera").value = camera;
+  }
+
+  // --- toasts / flash / arrival ----------------------------------------------------------
+  function toast(msg, kind = "info") {
+    const el = document.createElement("div");
+    el.className = `toast ${kind}`;
+    el.textContent = msg;
+    const box = $("toasts");
+    box.append(el);
+    while (box.children.length > 4) box.firstChild.remove();
+    setTimeout(() => el.remove(), 4000);
+  }
+
+  function flashImpact() {
+    const f = $("flash");
+    clearTimeout(flashTimer);
+    f.className = "on";
+    flashTimer = setTimeout(() => (f.className = "fade"), 60);
+  }
+
+  function orbitText(b) {
+    if (b.type === "star") return null;
+    const parent = BODY_BY_ID[b.parent];
+    const o = b.orbit >= 1e7 ? `${(b.orbit / KM_PER_AU).toPrecision(3)} AU` : `${Math.round(b.orbit).toLocaleString("en-US")} km`;
+    return `${o} from ${parent?.name ?? "star"}`;
+  }
+
+  function showArrival(b, state) {
+    const card = $("arrival");
+    const rows = [["Radius", `${Math.round(b.radius).toLocaleString("en-US")} km (${(b.radius / R_EARTH).toPrecision(3)} R⊕)`]];
+    const orbit = orbitText(b);
+    if (orbit) rows.push(["Orbit", orbit]);
+    if (b.type === "star") {
+      rows.push(["Temperature", `${Math.round(b.temperature).toLocaleString("en-US")} K`]);
+      rows.push(["Luminosity", `${b.luminosity < 0.01 ? b.luminosity.toExponential(1) : b.luminosity.toPrecision(3)} L☉`]);
+    }
+    if (b.id !== "sun") rows.push(["From the Sun", fmt.distance(len(b.abs))]);
+    const h = document.createElement("h3");
+    h.textContent = `Arrived: ${b.name}`;
+    const kind = document.createElement("div");
+    kind.className = "a-kind";
+    kind.textContent = `${b.type}${b.type === "star" ? "" : ` · ${b.system}`}`;
+    const dl = document.createElement("dl");
+    for (const [k, v] of rows) {
+      const dt = document.createElement("dt");
+      dt.textContent = k;
+      const dd = document.createElement("dd");
+      dd.textContent = v;
+      dl.append(dt, dd);
+    }
+    const count = document.createElement("div");
+    count.className = "a-count";
+    count.textContent = `${state.visited.size} / ${BODIES.length} discovered`;
+    card.replaceChildren(h, kind, dl, count);
+    card.hidden = false;
+    card.style.animation = "none";
+    void card.offsetWidth; // restart the entrance animation
+    card.style.animation = "";
+    clearTimeout(arrivalTimer);
+    arrivalTimer = setTimeout(() => (card.hidden = true), ARRIVAL_MS);
+  }
+
+  // --- overlay drawing -----------------------------------------------------------------
+  function bracket(x, y, h, arm, lw, color) {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = lw;
+    ctx.beginPath();
+    for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+      ctx.moveTo(x + sx * h, y + sy * (h - arm));
+      ctx.lineTo(x + sx * h, y + sy * h);
+      ctx.lineTo(x + sx * (h - arm), y + sy * h);
+    }
+    ctx.stroke();
+  }
+
+  function textWithHalo(text, x, y, font, color) {
+    ctx.font = font;
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = "rgba(2,5,12,0.75)";
+    ctx.lineJoin = "round";
+    ctx.strokeText(text, x, y);
+    ctx.fillStyle = color;
+    ctx.fillText(text, x, y);
+  }
+
+  const overlaps = (a, b) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+
+  // Place a two-line label near (x, y) without overlapping earlier labels. Returns false if no room.
+  function label(placed, x, y, half, line1, line2, color, big) {
+    const f1 = `${big ? 700 : 600} ${big ? 13 : 11}px ${MONO}`;
+    const f2 = `10px ${MONO}`;
+    ctx.font = f1;
+    const w1 = ctx.measureText(line1).width;
+    ctx.font = f2;
+    const w = Math.max(w1, ctx.measureText(line2).width) + 2;
+    const h = 26;
+    const cands = [
+      [x + half + 6, y - 13],
+      [x - half - 6 - w, y - 13],
+      [x - w / 2, y + half + 4],
+      [x - w / 2, y - half - 4 - h],
+    ];
+    for (const [lx, ly] of cands) {
+      const r = { x: lx - 2, y: ly - 2, w: w + 4, h: h + 4 };
+      if (lx < 4 || ly < 4 || lx + w > W - 4 || ly + h > H - 4) continue;
+      if (placed.some((p) => overlaps(p, r))) continue;
+      placed.push(r);
+      ctx.textBaseline = "top";
+      ctx.textAlign = "left";
+      textWithHalo(line1, lx, ly, f1, color);
+      textWithHalo(line2, lx, ly + 13, f2, "rgba(190,205,225,0.9)");
+      return true;
+    }
+    return false;
+  }
+
+  function edgeArrow(p, text, sub, placed) {
+    const cx = W / 2;
+    const cy = H / 2;
+    let dx = p.x - cx;
+    let dy = p.y - cy;
+    if (Math.hypot(dx, dy) < 1e-3) {
+      dx = 0;
+      dy = 1;
+    }
+    const m = 54;
+    const s = Math.min((cx - m) / Math.max(Math.abs(dx), 1e-6), (cy - m) / Math.max(Math.abs(dy), 1e-6));
+    const ax = cx + dx * s;
+    const ay = cy + dy * s;
+    const ang = Math.atan2(dy, dx);
+    ctx.save();
+    ctx.translate(ax, ay);
+    ctx.rotate(ang);
+    ctx.fillStyle = ACCENT;
+    ctx.strokeStyle = "rgba(2,5,12,0.8)";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(14, 0);
+    ctx.lineTo(-9, -10);
+    ctx.lineTo(-4, 0);
+    ctx.lineTo(-9, 10);
+    ctx.closePath();
+    ctx.stroke();
+    ctx.fill();
+    ctx.restore();
+    // label sits inward of the arrow
+    const lx = ax - Math.cos(ang) * 30;
+    const ly = ay - Math.sin(ang) * 22;
+    ctx.font = `700 12px ${MONO}`;
+    const w = Math.max(ctx.measureText(text).width, 60);
+    const bx = clamp(lx - w / 2, 6, W - w - 6);
+    const by = clamp(ly - 13, 6, H - 32);
+    placed.push({ x: bx - 2, y: by - 2, w: w + 4, h: 30 });
+    ctx.textBaseline = "top";
+    ctx.textAlign = "center";
+    textWithHalo(text, bx + w / 2, by, `700 12px ${MONO}`, ACCENT);
+    textWithHalo(sub, bx + w / 2, by + 14, `10px ${MONO}`, "rgba(190,205,225,0.9)");
+    ctx.textAlign = "left";
+  }
+
+  function diamond(x, y, r, color, lw = 2) {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = lw;
+    ctx.beginPath();
+    ctx.moveTo(x, y - r);
+    ctx.lineTo(x + r, y);
+    ctx.lineTo(x, y + r);
+    ctx.lineTo(x - r, y);
+    ctx.closePath();
+    ctx.stroke();
+  }
+
+  function drawOverlay(state, near, renderer, extra) {
+    ctx.clearRect(0, 0, W, H);
+    if (hidden) return;
+    const ship = state.ship;
+    const focal = H / 2 / Math.tan(((renderer.fov ?? 65) * Math.PI) / 360);
+    const placed = [...obstacles];
+    const target = BODY_BY_ID[state.targetId];
+    const now = extra.now;
+
+    // Target first, so its label gets priority.
+    const tEntry = near.all.get(target.id);
+    const tp = renderer.project(tEntry.rel);
+    const items = [];
+    if (tp.onScreen && !tp.behind) {
+      const half = clamp((target.radius / Math.max(tEntry.dist + target.radius, 1)) * focal + 8, 16, 90);
+      items.push({ b: target, p: tp, half, entry: tEntry, isTarget: true });
+    }
+    for (const e of near.top) {
+      if (e.b === target) continue;
+      const p = renderer.project(e.rel);
+      if (!p.onScreen || p.behind) continue;
+      const half = clamp((e.b.radius / Math.max(e.dist + e.b.radius, 1)) * focal + 6, 8, 70);
+      items.push({ b: e.b, p, half, entry: e, isTarget: false });
+    }
+
+    // Keep labels off every bracket, then place them (target first).
+    for (const it of items) {
+      const h = it.half + (it.isTarget ? 8 : 2);
+      placed.push({ x: it.p.x - h, y: it.p.y - h, w: 2 * h, h: 2 * h });
+    }
+    if (!(tp.onScreen && !tp.behind)) {
+      edgeArrow(tp, target.name, fmt.distance(tEntry.dist), placed);
+    }
+    const fontKeep = ctx.font;
+    for (const it of items) {
+      const color = it.isTarget ? ACCENT : "rgba(226,235,248,0.82)";
+      const pulse = it.isTarget ? 0.8 + 0.2 * Math.sin(now * 4) : 1;
+      ctx.globalAlpha = pulse;
+      if (it.isTarget) {
+        ctx.shadowColor = "rgba(120,230,255,0.9)";
+        ctx.shadowBlur = 10;
+        bracket(it.p.x, it.p.y, it.half + 4, Math.max(8, it.half * 0.4), 2.5, ACCENT);
+        ctx.shadowBlur = 0;
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = ACCENT;
+        ctx.beginPath();
+        ctx.moveTo(it.p.x, it.p.y - it.half - 14);
+        ctx.lineTo(it.p.x - 5, it.p.y - it.half - 22);
+        ctx.lineTo(it.p.x + 5, it.p.y - it.half - 22);
+        ctx.closePath();
+        ctx.fill();
+      } else {
+        ctx.shadowColor = "rgba(0,0,0,0.8)";
+        ctx.shadowBlur = 3;
+        bracket(it.p.x, it.p.y, it.half, Math.max(4, it.half * 0.35), 1.25, color);
+        ctx.shadowBlur = 0;
+        ctx.globalAlpha = 1;
+      }
+      label(placed, it.p.x, it.p.y, it.half + (it.isTarget ? 4 : 0), it.b.name, fmt.distance(it.entry.dist), color, it.isTarget);
+    }
+    ctx.font = fontKeep;
+    ctx.globalAlpha = 1;
+
+    // Nearest asteroid field within range (unless we are inside one).
+    if (!ship.field) {
+      const f = fieldsNear(ship, FIELD_MARKER_KM).find((x) => x.distance > 0);
+      if (f) {
+        const rel = relFrom(ship, f.field.sys, fromFieldLocal(f.field, [0, 0, 0]));
+        const p = renderer.project(rel);
+        if (p.onScreen && !p.behind) {
+          diamond(p.x, p.y, 11, WARN);
+          ctx.fillStyle = WARN;
+          ctx.fillRect(p.x - 1, p.y - 5, 2, 6);
+          ctx.fillRect(p.x - 1, p.y + 3, 2, 2);
+          label(placed, p.x, p.y, 12, f.field.name, `hazard · ${fmt.distance(f.distance)}`, WARN, false);
+        }
+      }
+    }
+
+    // Nose reticle, velocity marker, stick.
+    const nose = renderer.project(scale(forwardOf(ship), 1e9));
+    if (nose.onScreen && !nose.behind) {
+      ctx.strokeStyle = "rgba(120,230,255,0.9)";
+      ctx.lineWidth = 1.5;
+      ctx.shadowColor = "rgba(0,0,0,0.8)";
+      ctx.shadowBlur = 3;
+      ctx.beginPath();
+      ctx.arc(nose.x, nose.y, 3, 0, Math.PI * 2);
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        ctx.moveTo(nose.x + dx * 9, nose.y + dy * 9);
+        ctx.lineTo(nose.x + dx * 15, nose.y + dy * 15);
+      }
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+    }
+    if (ship.speed > 0.5) {
+      const v = renderer.project(scale(ship.velDir, 1e9));
+      if (v.onScreen && !v.behind) {
+        ctx.strokeStyle = "rgba(141,255,176,0.9)";
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(v.x, v.y, 7, 0, Math.PI * 2);
+        ctx.moveTo(v.x - 7, v.y);
+        ctx.lineTo(v.x - 14, v.y);
+        ctx.moveTo(v.x + 7, v.y);
+        ctx.lineTo(v.x + 14, v.y);
+        ctx.moveTo(v.x, v.y - 7);
+        ctx.lineTo(v.x, v.y - 14);
+        ctx.stroke();
+      }
+    }
+    if (extra.locked) {
+      const R = 70;
+      ctx.strokeStyle = "rgba(120,230,255,0.12)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(W / 2, H / 2, R, 0, Math.PI * 2);
+      ctx.stroke();
+      // stick.x right +, stick.y down +: the dot sits where the mouse has pushed it
+      ctx.fillStyle = "rgba(120,230,255,0.85)";
+      ctx.beginPath();
+      ctx.arc(W / 2 + extra.stick.x * R, H / 2 + extra.stick.y * R, 3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // --- nearby bodies ---------------------------------------------------------------------
+  function computeNear(state) {
+    const ship = state.ship;
+    const all = new Map();
+    const list = [];
+    for (const b of BODIES) {
+      const rel = relTo(ship, b);
+      const e = { b, rel, dist: Math.max(0, len(rel) - b.radius) };
+      all.set(b.id, e);
+      list.push(e);
+    }
+    list.sort((x, y) => x.dist - y.dist);
+    return { all, top: list.slice(0, NEAR_COUNT), sorted: list };
+  }
+
+  // --- DOM panels (10 Hz) -----------------------------------------------------------------
+  let nearKey = "";
+  let obstacles = []; // rects of visible HUD panels; labels avoid them
+  function measureObstacles() {
+    obstacles = ["target", "speed", "nav", "arrival"]
+      .map((id) => $(id))
+      .filter((el) => el && !el.hidden && el.offsetParent !== null)
+      .map((el) => el.getBoundingClientRect())
+      .map((r) => ({ x: r.x - 4, y: r.y - 4, w: r.width + 8, h: r.height + 8 }));
+  }
+  function updateDom(state, near, renderer, extra) {
+    const ship = state.ship;
+    const target = BODY_BY_ID[state.targetId];
+    const te = near.all.get(target.id);
+
+    setText($("t-name"), target.name);
+    setText($("t-kind"), `${target.type}${target.type === "star" ? "" : ` · ${target.system}`}`);
+    $("t-badge").hidden = !state.visited.has(target.id);
+    setText($("t-dist"), fmt.distance(te.dist));
+    setText($("t-eta"), ship.speed > 0.01 ? fmt.duration(te.dist / ship.speed) : "—");
+    setText($("t-angle"), fmt.angleDeg(angleTo(ship, target)));
+
+    const [v, unit] = fmt.speedParts(ship.speed);
+    setText($("s-value"), v);
+    setText($("s-unit"), unit);
+    setText($("s-sub"), fmt.speedSecondary(ship.speed));
+    setText($("s-cmp"), fmt.compareSpeed(ship.speed) || " ");
+    $("s-limit").hidden = !ship.limited;
+    $("s-field").hidden = !ship.field;
+    const pct = (kmS) => `${clamp((Math.log10(Math.max(kmS, 1)) / SPEED_BAR_MAX) * 100, 0, 100)}%`;
+    $("s-fill").style.width = pct(ship.speed);
+    const capOk = Number.isFinite(ship.cap);
+    $("s-cap").hidden = !capOk;
+    if (capOk) $("s-cap").style.left = pct(ship.cap);
+    setText($("s-capv"), capOk ? fmt.speedParts(ship.cap).join(" ") : "—");
+
+    // Nearby list: 10 nearest + the target if it is not among them.
+    const rows = near.top.map((e) => e.b);
+    if (!rows.includes(target)) rows.push(target);
+    const key = rows.map((b) => b.id).join();
+    const list = $("n-near");
+    if (key !== nearKey) {
+      nearKey = key;
+      list.replaceChildren(...rows.map((b) => makeRow(b).li));
+    }
+    for (const li of list.children) {
+      const b = BODY_BY_ID[li.dataset.id];
+      setText(li.lastChild, fmt.distance(near.all.get(b.id).dist));
+      li.classList.toggle("active", b.id === state.targetId);
+      li.classList.toggle("visited", state.visited.has(b.id));
+    }
+    for (const [id, { li, d }] of navRows) {
+      setText(d, fmt.distance(near.all.get(id).dist));
+      li.classList.toggle("active", id === state.targetId);
+      li.classList.toggle("visited", state.visited.has(id));
+    }
+    setText($("n-system"), near.sorted[0].b.system);
+    setText(
+      $("n-stats"),
+      `${state.visited.size} / ${BODIES.length} visited · ${fmt.distance(state.stats.distanceKm)} flown\n` +
+        `${fmt.duration(state.stats.playSeconds)} played · ${state.stats.impacts ?? 0} impacts`,
+    );
+    $("n-stats").style.whiteSpace = "pre-line";
+    setText($("n-save"), extra.saveStatus);
+
+    if (!$("stats").hidden) {
+      const s = renderer.stats ?? {};
+      setText($("stats"), `${(s.fps ?? 0).toFixed(0)} fps · ${(s.frameMs ?? 0).toFixed(1)} ms · ×${(s.pixelRatio ?? 1).toFixed(2)} · ${s.drawCalls ?? 0} calls · ${s.quality ?? ""}`);
+    }
+  }
+
+  // --- per-frame entry point -----------------------------------------------------------------
+  // extra: { now (s), stick {x,y: -1..1, y down +}, locked, saveStatus }
+  function update(state, ev, renderer, extra) {
+    for (const im of ev.impacts) {
+      const pct = im.speedBefore > 0 ? Math.round((1 - im.speedAfter / im.speedBefore) * 100) : 70;
+      toast(`IMPACT −${pct}% speed`, "danger");
+      flashImpact();
+    }
+    for (const b of ev.arrived) showArrival(b, state);
+    const f = state.ship.field;
+    if (f && !prevField) {
+      const field = FIELD_BY_ID[f];
+      const cap = field ? profileOf(field).cap : "?";
+      toast(`DEBRIS FIELD — drive held to ${cap} km/s, avoid the rocks`, "warn");
+    }
+    prevField = f;
+
+    const near = computeNear(state);
+    drawOverlay(state, near, renderer, extra);
+    const t = performance.now();
+    if (t - lastDom >= DOM_MS) {
+      lastDom = t;
+      measureObstacles();
+      updateDom(state, near, renderer, extra);
+    }
+  }
+
+  return {
+    update,
+    resize,
+    toast,
+    syncSettings,
+    showStart: (on) => ($("start").hidden = !on),
+    showPause: (on) => ($("pause").hidden = !on),
+    setBanner(text, kind = "warn") {
+      const b = $("banner");
+      b.hidden = !text;
+      b.textContent = text ?? "";
+      b.className = kind === "error" ? "error" : "";
+    },
+    toggleNav: () => $("nav").classList.toggle("hidden"),
+    toggleStats: () => ($("stats").hidden = !$("stats").hidden),
+    toggleHidden() {
+      hidden = !hidden;
+      document.body.classList.toggle("hud-hidden", hidden);
+      return hidden;
+    },
+    hideArrival: () => ($("arrival").hidden = true),
+    resetTransient() {
+      prevField = null;
+      nearKey = "";
+      $("arrival").hidden = true;
+      $("toasts").replaceChildren();
+    },
+  };
+}

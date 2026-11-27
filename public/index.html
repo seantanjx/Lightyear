@@ -4,50 +4,94 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Lightyear</title>
+  <link rel="icon" href="data:,">
   <link rel="stylesheet" href="style.css">
+  <script type="importmap">{"imports":{"three":"./vendor/three/three.module.js","three/addons/":"./vendor/three/addons/"}}</script>
 </head>
 <body>
   <canvas id="view"></canvas>
+  <canvas id="overlay"></canvas>
+  <div id="flash"></div>
 
-  <section id="target" class="panel">
-    <div class="eyebrow">Target</div>
-    <div id="t-name" class="t-name">—</div>
-    <div id="t-kind" class="muted"></div>
-    <dl>
-      <dt>Distance</dt><dd id="t-dist">—</dd>
-      <dt>Bearing</dt><dd id="t-bearing">—</dd>
-      <dt>ETA</dt><dd id="t-eta">—</dd>
-    </dl>
-  </section>
+  <div id="hud">
+    <section id="target" class="panel">
+      <div class="eyebrow">Target <span id="t-badge" class="badge" hidden>Visited</span></div>
+      <div id="t-name" class="t-name">—</div>
+      <div id="t-kind" class="muted"></div>
+      <dl>
+        <dt>Distance</dt><dd id="t-dist">—</dd>
+        <dt>ETA</dt><dd id="t-eta">—</dd>
+        <dt>Off nose</dt><dd id="t-angle">—</dd>
+      </dl>
+    </section>
 
-  <section id="speed" class="panel">
-    <div class="eyebrow">Velocity <span id="s-limit" class="tag" hidden>Well-limited</span></div>
-    <div class="s-main"><span id="s-value">0</span><span id="s-unit">km/s</span></div>
-    <div id="s-sub" class="muted">stationary</div>
-    <div class="s-bar" title="Log scale: 1 km/s to 10¹¹ c">
-      <div id="s-fill"></div>
-      <div id="s-cap"></div>
-      <div class="s-c" title="speed of light"><span>c</span></div>
-    </div>
-    <div class="muted small">Limit here <span id="s-capv">—</span></div>
-  </section>
+    <section id="speed" class="panel">
+      <div class="eyebrow">Velocity <span id="s-limit" class="tag" hidden>Well-limited</span><span id="s-field" class="tag hazard" hidden>Debris field</span></div>
+      <div class="s-main"><span id="s-value">0</span><span id="s-unit">km/s</span></div>
+      <div id="s-sub" class="muted">stationary</div>
+      <div id="s-cmp" class="cmp">&nbsp;</div>
+      <div class="s-bar" title="Log scale: 1 km/s to 10¹¹ c">
+        <div id="s-fill"></div>
+        <div id="s-cap" title="speed limit here"></div>
+        <div class="s-c" title="speed of light"><span>c</span></div>
+      </div>
+      <div class="s-scale"><span>1 km/s</span><span>10¹¹ c</span></div>
+      <div class="muted small">Limit here <span id="s-capv">—</span></div>
+    </section>
 
-  <aside id="nav" class="panel">
-    <div class="eyebrow">Navigation <span id="n-system" class="muted"></span></div>
-    <div id="n-stats" class="small muted"></div>
-    <ol id="n-list"></ol>
-    <div class="n-foot">
-      <span id="n-save" class="small muted">save: —</span>
-      <button id="new-game" type="button">New game</button>
-    </div>
-  </aside>
+    <aside id="nav" class="panel">
+      <div class="eyebrow">Navigation <span id="n-system" class="muted"></span></div>
+      <div class="n-scroll">
+        <div class="n-head">Nearby</div>
+        <ol id="n-near" class="n-list"></ol>
+        <details id="n-stars" open>
+          <summary class="n-head">Star systems</summary>
+          <ol id="n-star-list" class="n-list"></ol>
+        </details>
+      </div>
+      <div id="n-stats" class="small muted"></div>
+      <div class="n-foot">
+        <span id="n-save" class="small muted">save: —</span>
+        <button id="new-game" type="button">New game</button>
+      </div>
+    </aside>
 
-  <div id="scale"><div id="scale-bar"></div><span id="scale-label"></span></div>
-  <div id="hints">
-    <kbd>↑</kbd> thrust <kbd>↓</kbd> brake <kbd>←</kbd><kbd>→</kbd> turn
-    <kbd>F</kbd> face target <kbd>Tab</kbd> next target <kbd>+</kbd><kbd>−</kbd> zoom <kbd>0</kbd> auto zoom <kbd>N</kbd> nav panel
+    <section id="arrival" class="panel" hidden></section>
+    <div id="toasts"></div>
+    <div id="stats" hidden></div>
+    <div id="hint">Esc pause · Tab target · N nav · H hide HUD</div>
   </div>
-  <div id="toast" hidden></div>
+
+  <div id="banner" hidden></div>
+
+  <div id="start" class="screen">
+    <div class="card">
+      <h1>LIGHTYEAR</h1>
+      <p class="pitch">Fly a ship between real planets and exoplanets, at real scale. From the Moon to Kepler-452 b, 1,800 light-years away.</p>
+      <div class="go" id="start-go">Click to fly</div>
+      <div class="controls" id="start-controls"></div>
+    </div>
+  </div>
+
+  <div id="pause" class="screen" hidden>
+    <div class="card">
+      <h2>Paused</h2>
+      <button id="resume" type="button" class="primary">Resume</button>
+      <div class="settings">
+        <label>Mouse sensitivity <input id="set-sens" type="range" min="0.2" max="3" step="0.1"><output id="set-sens-v"></output></label>
+        <label>Invert Y (mouse up = nose down) <input id="set-inv" type="checkbox"></label>
+        <label>Quality
+          <select id="set-quality"><option>low</option><option>medium</option><option>high</option><option>auto</option></select>
+        </label>
+        <label>Volume <input id="set-volume" type="range" min="0" max="1" step="0.05"><output id="set-volume-v"></output></label>
+        <label>Camera
+          <select id="set-camera"><option value="third">third person</option><option value="first">first person</option></select>
+        </label>
+      </div>
+      <details><summary>Controls</summary><div class="controls" id="pause-controls"></div></details>
+      <button id="pause-new" type="button" class="danger">New game</button>
+    </div>
+  </div>
 
   <script type="module" src="js/main.js"></script>
 </body>
