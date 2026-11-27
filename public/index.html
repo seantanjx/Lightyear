@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lightyear</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <canvas id="view"></canvas>
+
+  <section id="target" class="panel">
+    <div class="eyebrow">Target</div>
+    <div id="t-name" class="t-name">—</div>
+    <div id="t-kind" class="muted"></div>
+    <dl>
+      <dt>Distance</dt><dd id="t-dist">—</dd>
+      <dt>Bearing</dt><dd id="t-bearing">—</dd>
+      <dt>ETA</dt><dd id="t-eta">—</dd>
+    </dl>
+  </section>
+
+  <section id="speed" class="panel">
+    <div class="eyebrow">Velocity <span id="s-limit" class="tag" hidden>Well-limited</span></div>
+    <div class="s-main"><span id="s-value">0</span><span id="s-unit">km/s</span></div>
+    <div id="s-sub" class="muted">stationary</div>
+    <div class="s-bar" title="Log scale: 1 km/s to 10¹¹ c">
+      <div id="s-fill"></div>
+      <div id="s-cap"></div>
+      <div class="s-c" title="speed of light"><span>c</span></div>
+    </div>
+    <div class="muted small">Limit here <span id="s-capv">—</span></div>
+  </section>
+
+  <aside id="nav" class="panel">
+    <div class="eyebrow">Navigation <span id="n-system" class="muted"></span></div>
+    <div id="n-stats" class="small muted"></div>
+    <ol id="n-list"></ol>
+    <div class="n-foot">
+      <span id="n-save" class="small muted">save: —</span>
+      <button id="new-game" type="button">New game</button>
+    </div>
+  </aside>
+
+  <div id="scale"><div id="scale-bar"></div><span id="scale-label"></span></div>
+  <div id="hints">
+    <kbd>↑</kbd> thrust <kbd>↓</kbd> brake <kbd>←</kbd><kbd>→</kbd> turn
+    <kbd>F</kbd> face target <kbd>Tab</kbd> next target <kbd>+</kbd><kbd>−</kbd> zoom <kbd>0</kbd> auto zoom <kbd>N</kbd> nav panel
+  </div>
+  <div id="toast" hidden></div>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>
