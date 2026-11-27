@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Block commits that contain secrets (API keys, tokens, private keys). Fails closed if gitleaks is missing.
+command -v gitleaks >/dev/null || { echo "pre-commit: gitleaks not installed - refusing to commit" >&2; exit 1; }
+exec gitleaks git --staged --redact --no-banner -v
