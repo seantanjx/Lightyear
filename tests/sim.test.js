@@ -7,7 +7,7 @@ import { dot, len, qrot, RIGHT, sub } from "../public/js/vec.js";
 import {
   angleTo, forwardOf, fromSave, IMPACT_KEEP, LASER_COOL_TIME, LASER_HEAT_TIME, LASER_MAX_R, laserTarget, laserTime,
   lookQuat, newGame, relTo, SCHEMA_VERSION, speedCap, step, surfaceDistance, toSave, upOf,
-  GEAR_HEIGHT, hoverAlt, TOUCH_VS,
+  BOUNCE_MAX, GEAR_HEIGHT, hoverAlt, TOUCH_VS,
 } from "../public/js/sim.js";
 
 const idle = { pitch: 0, yaw: 0, roll: 0, thrust: false, brake: false, boost: false, stop: false, align: false };
@@ -339,15 +339,36 @@ test("a gentle descent lands, is recorded, and holds; climbing takes off", () =>
 
 test("a boosted dive is a hard landing: it bounces and never goes underground", () => {
   const { s, moon } = overMoon(1);
-  let hard = 0;
+  const touches = [];
   let minAlt = Infinity;
+  let maxUp = 0;
   for (let t = 0; t < 10; t += 1 / 60) {
-    hard += step(s, { ...idle, pitch: -1, boost: true }, 1 / 60).touchdowns.filter((d) => d.hard).length;
+    touches.push(...step(s, { ...idle, pitch: -1, boost: true }, 1 / 60).touchdowns);
     minAlt = Math.min(minAlt, groundAlt(s, moon));
+    if (s.ship.surface) maxUp = Math.max(maxUp, s.ship.surface.vs);
   }
-  assert.ok(hard >= 1);
+  assert.equal(touches[0].hard, true, "first contact of a boosted dive is hard");
   assert.ok(minAlt >= GEAR_HEIGHT - 1e-6, `went ${minAlt} km below the gear`);
-  assert.equal(s.landed.has("moon"), false);
+  assert.ok(maxUp <= BOUNCE_MAX + 1e-9, `bounced up at ${maxUp} km/s`);
+});
+
+test("flying in from cruise, holding descend lands softly on every airless body tried", () => {
+  for (const id of ["moon", "mercury", "ceres", "europa", "enceladus"]) {
+    const s = newGame();
+    s.targetId = id;
+    let entered = false;
+    let modeFlips = 0;
+    const touches = [];
+    for (let t = 0; t < 400 && !s.ship.landed; t += 1 / 30) {
+      const was = s.ship.mode;
+      touches.push(...step(s, entered ? { ...idle, pitch: -1 } : { ...idle, thrust: true, boost: true, align: true }, 1 / 30).touchdowns);
+      if (s.ship.mode !== was) modeFlips++;
+      entered ||= s.ship.mode === "hover";
+    }
+    assert.equal(s.ship.landed, id, `${id}: not landed`);
+    assert.equal(modeFlips, 1, `${id}: switched modes ${modeFlips} times`);
+    assert.ok(touches.every((x) => !x.hard), `${id}: hard touchdown`);
+  }
 });
 
 test("climbing out of hover range returns to cruise", () => {

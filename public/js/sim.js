@@ -113,6 +113,12 @@ export function fieldsNear(ship, maxDist = Infinity) {
 
 export function speedCap(ship, bodies = BODIES) {
   let cap = MIN_CAP + nearestBody(ship, bodies).distance / WELL_TIME;
+  // Landable bodies: arrive at hover range slowly enough for the lander to take over.
+  for (const b of LANDABLE) {
+    if (b.sys !== ship.sys || !bodies.includes(b)) continue;
+    const alt = len(relTo(ship, b)) - b.radius;
+    if (alt < cap * WELL_TIME) cap = Math.min(cap, HOVER_ENTRY + Math.max(0, alt - hoverAlt(b)) / WELL_TIME);
+  }
   for (const { field, distance } of fieldsNear(ship, cap * WELL_TIME)) {
     cap = Math.min(cap, fieldCap(field) + Math.max(0, distance) / WELL_TIME);
   }
@@ -408,12 +414,18 @@ function fireLaser(state, trigger, dt, events) {
 
 export const HOVER_EXIT = 1.25; // leave hover above hoverAlt × this (hysteresis)
 export const hoverAlt = (b) => Math.min(30, Math.max(8, 0.1 * b.radius)); // km
-export const HOVER_H_MAX = 0.3; // km/s horizontal (boost: ×5)
+export const HOVER_ENTRY = 0.5; // km/s: the cruise drive arrives at hover range no faster than this
+// Speeds and thrust authority grow with altitude (×(1 + alt / HOVER_SCALE_ALT), capped), so the
+// descent from 30 km takes ~35 s but the last few hundred metres are gentle.
+export const HOVER_SCALE_ALT = 1; // km
+const hoverScale = (alt) => Math.min(12, 1 + Math.max(0, alt) / HOVER_SCALE_ALT);
+export const HOVER_H_MAX = 0.3; // km/s horizontal near the ground (boost: ×5)
 export const HOVER_H_ACC = 0.06; // km/s² (boost: ×5)
-export const HOVER_V_MAX = 0.12; // km/s vertical (boost: ×4)
-export const HOVER_THRUST = 0.04; // km/s² vertical thrust authority (gravity is subtracted)
+export const HOVER_V_MAX = 0.12; // km/s vertical near the ground (boost: ×4)
+export const HOVER_THRUST = 0.04; // km/s² vertical thrust authority near the ground (gravity is subtracted)
+export const BOUNCE_MAX = 0.02; // km/s: a hard landing bounces, but never back into orbit
 export const HOVER_YAW = 0.9; // rad/s
-export const DESCENT_ASSIST = 0.4; // max descent (km/s) per km of altitude, unless boosting
+export const DESCENT_ASSIST = 0.6; // max descent (km/s) per km of altitude, unless boosting
 export const GEAR_HEIGHT = 0.012; // km from the ship's centre to the ground when resting on its legs
 export const TOUCH_VS = 0.004; // km/s
 export const TOUCH_HS = 0.006; // km/s
@@ -471,10 +483,18 @@ function hoverStep(state, input, dt, events, g) {
   // Commanded velocity.
   const fwdCmd = input.stop ? 0 : (input.thrust ? 1 : 0) - (input.brake ? 1 : 0);
   const sideCmd = input.stop ? 0 : clamp1(input.roll);
-  const hMax = HOVER_H_MAX * (boost ? 5 : 1);
+  const k = hoverScale(g.alt);
+  const hMax = HOVER_H_MAX * (boost ? 5 : 1) * k;
   const wantH = add(scale(ship.heading, fwdCmd * hMax), scale(right, sideCmd * hMax));
-  let vsCmd = input.stop ? 0 : clamp1(input.pitch) * HOVER_V_MAX * (boost ? 4 : 1);
-  if (!boost) vsCmd = Math.max(vsCmd, -Math.max(TOUCH_VS * 0.6, Math.max(0, g.alt - GEAR_HEIGHT) * DESCENT_ASSIST));
+  let vsCmd = input.stop ? 0 : clamp1(input.pitch) * HOVER_V_MAX * (boost ? 4 : 1) * k;
+  if (!boost) {
+    // Descent assist: never faster than you can still stop from using 70% of the braking
+    // authority below you. Authority is T·(1 + x/S) − g at altitude x, so the stopping speed is
+    // v² = 2·0.7·∫₀ʰ (T·(1 + x/S) − g) dx (exact while hoverScale is uncapped, conservative above).
+    const h = Math.max(0, g.alt - GEAR_HEIGHT);
+    const v2 = 1.4 * (HOVER_THRUST * (h + (h * h) / (2 * HOVER_SCALE_ALT)) - gAcc * h);
+    vsCmd = Math.max(vsCmd, -Math.max(TOUCH_VS * 0.6, Math.min(h * DESCENT_ASSIST, Math.sqrt(Math.max(0, v2)))));
+  }
 
   // Taking off from the ground needs a climb command.
   if (ship.landed) {
@@ -491,12 +511,13 @@ function hoverStep(state, input, dt, events, g) {
   // Horizontal: accelerate towards the command. Vertical: thrust minus gravity.
   const vs = dot(ship.vel, up);
   const vh = sub(ship.vel, scale(up, vs));
-  const hAcc = HOVER_H_ACC * (boost ? 5 : 1) * (input.stop ? 2 : 1);
+  const hAcc = HOVER_H_ACC * (boost ? 5 : 1) * (input.stop ? 2 : 1) * k;
   const dv = sub(wantH, vh);
   const dvl = len(dv);
   const stepH = dvl > hAcc * dt ? scale(dv, (hAcc * dt) / dvl) : dv;
-  const accUp = HOVER_THRUST * (boost ? 3 : 1) - gAcc; // best climb acceleration
-  const accDown = HOVER_THRUST + gAcc; // best descent acceleration (thrust down + gravity)
+  const thrust = HOVER_THRUST * (boost ? 3 : 1) * k;
+  const accUp = thrust - gAcc; // best climb acceleration
+  const accDown = thrust + gAcc; // best descent acceleration (thrust down + gravity)
   const vsNew = vs + Math.max(-accDown * dt, Math.min(Math.max(0, accUp) * dt, vsCmd - vs));
   ship.vel = add(add(vh, stepH), scale(up, vsNew));
   settleAttitude(ship, up, scale(stepH, 1 / Math.max(dt, 1e-6)), dt);
@@ -526,7 +547,9 @@ function hoverStep(state, input, dt, events, g) {
   } else {
     // Bounce: lose most of the vertical speed and half the horizontal.
     const vn = dot(ship.vel, g1.normal);
-    ship.vel = add(scale(horizontal(ship.vel, g1.up), 0.5), scale(g1.normal, Math.max(0.003, -vn * 0.3)));
+    const hz = scale(horizontal(ship.vel, g1.up), 0.5);
+    const hzl = len(hz);
+    ship.vel = add(hzl > BOUNCE_MAX ? scale(hz, BOUNCE_MAX / hzl) : hz, scale(g1.normal, Math.min(BOUNCE_MAX, Math.max(0.003, -vn * 0.3))));
     state.stats.impacts = (state.stats.impacts ?? 0) + 1;
     events.touchdowns.push({ body: g.body, hard: true, first: false, vDown, slope: g1.slope });
   }

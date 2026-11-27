@@ -63,6 +63,9 @@ A gamepad works too (left stick, right stick roll, triggers thrust/brake, A boos
   function in `public/js/terrain.js`, shared by the simulation (collision, touchdown) and the renderer, so
   the ground you see is the ground you hit. Within 8-30 km of the surface (scaled by body size) the ship
   switches to hover mode: a VTOL lander with climb/descend, strafe and hover-hold, and a landing HUD.
+  The cruise drive slows to ~0.5 km/s by the time you reach hover range; hover speed and thrust scale with
+  altitude, and holding "descend" brings you from 30 km to a soft touchdown in ~40 s (the descent is never
+  faster than you can still stop from). Shift turns that assist off.
   A touchdown is safe under 4 m/s vertical and 6 m/s horizontal on a slope of at most 25 degrees; anything
   harder bounces. First landings are saved (schema v3) and show up in the nav list and stats. Worlds with
   real atmospheres come later.
