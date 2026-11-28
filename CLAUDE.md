@@ -20,7 +20,11 @@ Browser-based space exploration game: fly a ship between real planets and exopla
   `uv run build.py --check` fails if it is stale; rebuild and commit it with any change under `public/`.
 - Test: `npm test` (sim, asteroids, terrain, saves, formatting; `node --test`). End-to-end: Playwright on
   `file://<repo>/lightyear.html` (Python Playwright via `uv run --no-project --with playwright`).
-- No npm dependencies. Three.js r170 loads from jsDelivr (importmap, pinned in build.py and public/index.html).
+- No npm dependencies. Three.js r170 (minified) and its addons are vendored in `public/vendor/three/`, sha256-pinned
+  in build.py `VENDOR_SHA256`, and embedded in the build (blob: URLs + an importmap), so the file runs offline.
+- Deploy: `.github/workflows/pages.yml` runs the tests and `build.py --check` on every push to master and publishes
+  `lightyear.html` as https://seantanjx.github.io/Lightyear/.
+- Docs: `docs/universe-and-physics.md` (units, the map, the physics; keep it in step with data.js/sim.js).
 
 ## Layout
 
@@ -34,12 +38,12 @@ Browser-based space exploration game: fly a ship between real planets and exopla
 - `terrain.js` is the single source of truth for ground: the sim collides with it and the renderer's tile workers
   build meshes from it. Never add a separate GLSL height function. It must stay continuous (a test checks it).
   Landable bodies don't spin (fixed `bodyFrame`), so the ground under a landed ship stays put.
-- Browser: `render/` (Three.js scene, floating origin, log depth), `main.js` (loop), `hud.js`, `input.js`,
+- Browser: `render/` (Three.js scene, floating origin, log depth), `main.js` (loop), `loading.js` (loading screen), `hud.js`, `input.js`, `touch.js`,
   `audio.js`, `save.js` (persistence), `format.js` (units).
 - `public/vendor/three/`: Three.js r170 + the addons it needs, vendored (no CDN at runtime). An importmap in
   `index.html` maps `three` and `three/addons/`.
 - Never store or render absolute coordinates: bodies and the ship are `sys` + local offset (float64 at 1800 ly
-  has ~4 km resolution). Use `relTo` / `relFrom` from `sim.js`.
+  has 2 km resolution). Use `relTo` / `relFrom` from `sim.js`.
 - Custom ShaderMaterials must include the `logdepthbuf_*` chunks (the renderer uses a logarithmic depth buffer).
 - Saves carry `schema_version` (`sim.js` `SCHEMA_VERSION`). Bump it and migrate in `fromSave` when the
   shape changes; never silently drop a player's progress (`tests/fixtures/` holds real old saves).
