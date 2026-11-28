@@ -19,7 +19,8 @@ import { createLandscape } from "./landscape.js";
 import { createLaser } from "./laser.js";
 import { createOrbits } from "./orbits.js";
 import { createPlanets } from "./planets.js";
-import { AdaptiveResolution, PRESETS, PRESET_ORDER, autoPlan, detectGpu } from "./quality.js";
+import { AdaptiveResolution, PRESETS, PRESET_ORDER, autoPlan, clampQuality, detectGpu } from "./quality.js";
+import { IS_TOUCH } from "../device.js";
 import { createShip } from "./ship.js";
 import { createSky } from "./sky.js";
 import { createStars } from "./stars.js";
@@ -100,8 +101,9 @@ export async function createRenderer(canvas, options = { quality: "auto" }) {
   // name: "low" | "medium" | "high" | "auto". Auto picks the start preset and resolution from the GPU tier and screen
   // (quality.js autoPlan) and then lets AdaptiveResolution move the pixel ratio and, if that is not enough, the preset.
   function applyQuality(name) {
+    name = clampQuality(name, IS_TOUCH);
     stats.quality = name;
-    const plan = name === "auto" ? autoPlan(gpuInfo.tier, window.devicePixelRatio || 1, canvas.clientWidth || window.innerWidth, canvas.clientHeight || window.innerHeight) : null;
+    const plan = name === "auto" ? autoPlan(gpuInfo.tier, window.devicePixelRatio || 1, canvas.clientWidth || window.innerWidth, canvas.clientHeight || window.innerHeight, IS_TOUCH) : null;
     const presetName = plan ? plan.start : PRESETS[name] ? name : "high";
     applyPreset(presetName, plan);
     if (plan) {

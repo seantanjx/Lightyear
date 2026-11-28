@@ -23,7 +23,7 @@ const ACTION_KEYS = {
   Escape: ["escape"],
 };
 
-export function createInput({ target, enabled = () => true, onAction = () => {}, onLock = () => {}, onLockError = () => {} }) {
+export function createInput({ target, enabled = () => true, onAction = () => {}, onLock = () => {}, onLockError = () => {}, touch = null }) {
   const settings = { sensitivity: 1, invertY: false };
   const keys = new Set();
   const stick = { x: 0, y: 0 }; // x: right +, y: down + (raw mouse sense)
@@ -48,6 +48,7 @@ export function createInput({ target, enabled = () => true, onAction = () => {},
     lmb = false;
     fireLatch = false;
     alt = false;
+    touch?.releaseAll();
   }
 
   // --- keyboard
@@ -202,18 +203,19 @@ export function createInput({ target, enabled = () => true, onAction = () => {},
     const sx = stick.x * s;
     const sy = stick.y * s;
     const pad = readPad();
+    const tc = touch ? touch.frame(dt) : null; // touch controls merge like the gamepad
 
     const out = {
-      pitch: clamp1((settings.invertY ? sy : -sy) + k("ArrowUp") - k("ArrowDown") + (pad?.pitch ?? 0)),
-      yaw: clamp1(sx + k("KeyD") + k("ArrowRight") - k("KeyA") - k("ArrowLeft") + (pad?.yaw ?? 0)),
-      roll: clamp1(k("KeyE") - k("KeyQ") + (pad?.roll ?? 0)),
-      thrust: keys.has("KeyW") || !!pad?.thrust,
-      brake: keys.has("KeyS") || !!pad?.brake,
-      boost: keys.has("ShiftLeft") || keys.has("ShiftRight") || !!pad?.boost,
-      stop: keys.has("KeyX") || !!pad?.stop,
-      align: keys.has("KeyF") || !!pad?.align,
-      fire: lmb || keys.has("Space") || !!pad?.fire || fireLatch,
-      look: { yaw: look.yaw, pitch: look.pitch },
+      pitch: clamp1((settings.invertY ? sy : -sy) + k("ArrowUp") - k("ArrowDown") + (pad?.pitch ?? 0) + (tc?.pitch ?? 0)),
+      yaw: clamp1(sx + k("KeyD") + k("ArrowRight") - k("KeyA") - k("ArrowLeft") + (pad?.yaw ?? 0) + (tc?.yaw ?? 0)),
+      roll: clamp1(k("KeyE") - k("KeyQ") + (pad?.roll ?? 0) + (tc?.roll ?? 0)),
+      thrust: keys.has("KeyW") || !!pad?.thrust || !!tc?.thrust,
+      brake: keys.has("KeyS") || !!pad?.brake || !!tc?.brake,
+      boost: keys.has("ShiftLeft") || keys.has("ShiftRight") || !!pad?.boost || !!tc?.boost,
+      stop: keys.has("KeyX") || !!pad?.stop || !!tc?.stop,
+      align: keys.has("KeyF") || !!pad?.align || !!tc?.align,
+      fire: lmb || keys.has("Space") || !!pad?.fire || !!tc?.fire || fireLatch,
+      look: tc && (tc.look.yaw || tc.look.pitch) ? tc.look : { yaw: look.yaw, pitch: look.pitch },
       stick: { x: sx, y: sy },
     };
     fireLatch = false;

@@ -2,7 +2,9 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
   <title>Lightyear</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="style.css">
@@ -77,6 +79,8 @@
     <div id="hint">Esc pause · Tab target · Space/LMB mine · N nav · H hide HUD</div>
   </div>
 
+  <div id="touch" aria-label="Touch controls"></div>
+
   <div id="banner" hidden></div>
 
   <div id="start" class="screen">
@@ -94,8 +98,11 @@
       <h2>Paused</h2>
       <button id="resume" type="button" class="primary">Resume</button>
       <div class="settings">
-        <label>Mouse sensitivity <input id="set-sens" type="range" min="0.2" max="3" step="0.1"><output id="set-sens-v"></output></label>
-        <label>Invert Y (mouse up = nose down) <input id="set-inv" type="checkbox"></label>
+        <label><span id="lbl-sens">Mouse sensitivity</span> <input id="set-sens" type="range" min="0.2" max="3" step="0.1"><output id="set-sens-v"></output></label>
+        <label><span id="lbl-inv">Invert Y (mouse up = nose down)</span> <input id="set-inv" type="checkbox"></label>
+        <label class="touch-only">Steering
+          <select id="set-steer"><option value="stick">stick</option><option value="tilt">tilt</option></select>
+        </label>
         <label>Quality
           <select id="set-quality"><option>low</option><option>medium</option><option>high</option><option>auto</option></select>
         </label>
@@ -115,6 +122,8 @@
       <button id="pause-new" type="button" class="danger">New game</button>
     </div>
   </div>
+
+  <div id="rotate"><div><div class="rot-icon">&#8635;</div>Rotate your phone to landscape</div></div>
 
   <script type="module" src="js/main.js"></script>
 </body>

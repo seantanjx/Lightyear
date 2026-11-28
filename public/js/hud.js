@@ -6,6 +6,7 @@ import { TOUCH_HS, TOUCH_SLOPE, TOUCH_VS, angleTo, fieldsNear, forwardOf, pulses
 import { gravityOf, landable } from "./terrain.js";
 import { len, scale } from "./vec.js";
 import * as fmt from "./format.js";
+import { IS_TOUCH } from "./device.js";
 
 const MONO = 'ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace';
 const ACCENT = "#78e6ff";
@@ -54,15 +55,37 @@ export const CONTROLS = [
   { note: "Safe touchdown: under 4 m/s down, 6 m/s sideways, on a slope under 25°." },
 ];
 
+export const CONTROLS_TOUCH = [
+  ["Left thumb", "floating stick: up/down pitch, left/right yaw"],
+  ["Tilt mode", "turn the phone like a wheel to yaw; push the top away to dive"],
+  ["Re-centre", "top bar (tilt mode): set the current pose as neutral"],
+  ["◀ ▶ (left edge)", "roll (hold)"],
+  ["THRUST / BRAKE", "hold; slide between them"],
+  ["BOOST", "toggle (off with BRAKE / STOP)"],
+  ["STOP", "all-stop (hold)"],
+  ["ALIGN", "toggle auto-align on target (off when you steer)"],
+  ["FIRE", "tap: one pulse · hold: keep firing"],
+  ["Right drag", "free look"],
+  ["Top bar", "pause · nav · camera · previous / next target"],
+  { head: "Hover & landing (within 8–30 km of airless bodies)" },
+  ["FWD / BACK", "forward / back"],
+  ["Stick up / down", "climb / descend"],
+  ["◀ ▶ (left edge)", "strafe"],
+  ["Stick left / right", "turn"],
+  ["HOLD", "hover hold"],
+  ["FAST", "fast (×5 speed, toggle)"],
+  { note: "Safe touchdown: under 4 m/s down, 6 m/s sideways, on a slope under 25°." },
+];
+
 const $ = (id) => document.getElementById(id);
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 // Ambient belts (main, Kuiper) have no drive limit: an "asteroid belt", not a debris field.
 const isBelt = (field) => field.shape === "belt" || !Number.isFinite(profileOf(field).cap);
 
-function controlsTable(el) {
+function controlsTable(el, rows = CONTROLS) {
   const dl = document.createElement("dl");
   dl.style.display = "contents";
-  for (const row of CONTROLS) {
+  for (const row of rows) {
     if (!Array.isArray(row)) {
       const div = document.createElement("div");
       div.className = row.head ? "c-head" : "c-note";
@@ -111,8 +134,14 @@ export function createHud({ overlay, actions, onSetting }) {
   };
 
   // --- static DOM ---------------------------------------------------------------------
-  controlsTable($("start-controls"));
-  controlsTable($("pause-controls"));
+  controlsTable($("start-controls"), IS_TOUCH ? CONTROLS_TOUCH : CONTROLS);
+  controlsTable($("pause-controls"), IS_TOUCH ? CONTROLS_TOUCH : CONTROLS);
+  if (IS_TOUCH) {
+    $("start-go").textContent = "Tap to fly";
+    $("nav").classList.add("hidden"); // an overlay on touch, opened from the top bar
+    $("lbl-sens").textContent = "Steering sensitivity";
+    $("lbl-inv").textContent = "Invert Y (stick/tilt up = nose down)";
+  }
 
   const navRows = new Map(); // id -> { li, d } for the star-system list
   for (const star of STAR_LIST) {
@@ -155,6 +184,7 @@ export function createHud({ overlay, actions, onSetting }) {
     ["set-quality", "quality", (el) => el.value],
     ["set-volume", "volume", (el) => Number(el.value)],
     ["set-camera", "camera", (el) => el.value],
+    ["set-steer", "steering", (el) => el.value],
   ]) {
     $(id).addEventListener("input", (e) => {
       const v = read(e.target);
@@ -165,6 +195,9 @@ export function createHud({ overlay, actions, onSetting }) {
     });
   }
 
+  // Phones/tablets never get the high preset: drop it from the menu.
+  if (IS_TOUCH) for (const o of [...$("set-quality").options]) if (o.value === "high") o.remove();
+
   function syncSettings(settings, camera) {
     $("set-sens").value = settings.sensitivity;
     $("set-sens-v").textContent = settings.sensitivity.toFixed(1);
@@ -173,6 +206,7 @@ export function createHud({ overlay, actions, onSetting }) {
     $("set-volume").value = settings.muted ? 0 : settings.volume;
     $("set-volume-v").textContent = `${Math.round((settings.muted ? 0 : settings.volume) * 100)}%`;
     $("set-camera").value = camera;
+    $("set-steer").value = settings.steering ?? "stick";
   }
 
   // --- toasts / flash / arrival ----------------------------------------------------------

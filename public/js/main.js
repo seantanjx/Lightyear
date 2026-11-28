@@ -7,6 +7,8 @@ import { createInput } from "./input.js";
 import { GEAR_ALT_KM, createHud } from "./hud.js";
 import { gravityOf } from "./terrain.js";
 import { createAudio } from "./audio.js";
+import { IS_TOUCH } from "./device.js";
+import { createTouchControls } from "./touch.js";
 
 const AUTOSAVE_MS = 5000;
 const MAX_FRAME_DT = 0.1;
@@ -18,6 +20,7 @@ const HOVER_THRUST_MS2 = sim.HOVER_THRUST * 1000; // m/s^2, full climb authority
 const $ = (id) => document.getElementById(id);
 
 async function boot() {
+  document.documentElement.classList.toggle("touch", IS_TOUCH);
   const settings = store.loadSettings();
   const audio = createAudio();
   audio.setVolume(settings.volume);
@@ -46,7 +49,15 @@ async function boot() {
   let pausedAt = 0;
   let orbits = true;
 
+  // Touch devices: on-screen controls (merged into the input frame like a gamepad); never pointer lock.
+  let touch = null;
+  if (IS_TOUCH) {
+    touch = createTouchControls({ root: $("touch"), enabled: () => started && !paused, onAction: handleAction, settings });
+    touch.setSteering(settings.steering);
+  }
+
   const input = createInput({
+    touch,
     target: canvas,
     enabled: () => started && !paused,
     onAction: handleAction,
@@ -69,10 +80,15 @@ async function boot() {
     },
     onSetting: applySetting,
   });
-  hud.syncSettings(settings, state.settings.camera);
   if (readOnly) {
     hud.setBanner("This save was written by a newer version of Lightyear. Running read-only: your progress will not be saved.");
   }
+
+  // The menu shows the steering actually in effect (tilt can fall back to the stick without changing the stored choice).
+  function syncUi() {
+    hud.syncSettings({ ...settings, steering: touch?.steering ?? settings.steering }, state.settings.camera);
+  }
+  syncUi();
 
   // --- targets / settings / actions -----------------------------------------------------
 
@@ -98,6 +114,13 @@ async function boot() {
     if (key === "sensitivity") input.settings.sensitivity = value;
     else if (key === "invertY") input.settings.invertY = value;
     else if (key === "quality") renderer.setQuality(value);
+    else if (key === "steering" && touch) {
+      touch.setSteering(value);
+      if (value === "tilt") {
+        tiltFailed = false;
+        enableTilt(); // inside the menu tap: iOS wants the permission request from a gesture
+      }
+    }
     else if (key === "volume") {
       settings.muted = false;
       audio.setMuted(false);
@@ -111,7 +134,7 @@ async function boot() {
       case "target": return cycleTarget(arg);
       case "camera": {
         state.settings.camera = state.settings.camera === "first" ? "third" : "first";
-        hud.syncSettings(settings, state.settings.camera);
+        syncUi();
         return;
       }
       case "nav": return hud.toggleNav();
@@ -125,7 +148,7 @@ async function boot() {
         settings.muted = !settings.muted;
         audio.setMuted(settings.muted);
         store.saveSettings(settings);
-        hud.syncSettings(settings, state.settings.camera);
+        syncUi();
         return hud.toast(settings.muted ? "Sound off" : "Sound on");
       }
       case "stats": return hud.toggleStats();
@@ -138,7 +161,36 @@ async function boot() {
     }
   }
 
+  // Tilt steering: ask for motion permission (iOS) / wait for orientation events; fall back to the stick.
+  let tiltFailed = false;
+  function enableTilt() {
+    touch.requestTiltPermission().then((ok) => {
+      if (ok || tiltFailed) return;
+      tiltFailed = true;
+      touch.setSteering("stick"); // runtime only: the stored preference stays "tilt"
+      syncUi();
+      hud.toast("Tilt unavailable \u2014 using the stick", "warn");
+    });
+  }
+
+  // Best effort, all of it: iOS Safari has neither fullscreen nor orientation lock.
+  function enterFullscreen() {
+    try {
+      const r = document.documentElement.requestFullscreen?.({ navigationUI: "hide" });
+      Promise.resolve(r)
+        .catch(() => {})
+        .then(() => screen.orientation?.lock?.("landscape"))
+        .catch(() => {});
+    } catch {}
+  }
+
   function resume({ lock = true } = {}) {
+    if (IS_TOUCH) {
+      lock = false;
+      touch.recenter();
+      enterFullscreen();
+      if (settings.steering === "tilt" && !tiltFailed) enableTilt();
+    }
     started = true;
     paused = false;
     hud.showStart(false);
@@ -156,7 +208,7 @@ async function boot() {
     pausedAt = performance.now();
     input.releaseAll();
     input.exitLock();
-    hud.syncSettings(settings, state.settings.camera);
+    syncUi();
     hud.showPause(true);
     persist();
   }
@@ -229,6 +281,14 @@ async function boot() {
     if (!paused) persist();
   }, AUTOSAVE_MS);
 
+  // Portrait on a phone: the "rotate" overlay covers the game, so don't keep flying behind it.
+  if (IS_TOUCH) {
+    const portrait = window.matchMedia("(orientation: portrait)");
+    portrait.addEventListener("change", () => {
+      if (portrait.matches && started && !paused) pause();
+    });
+  }
+
   window.addEventListener("resize", () => {
     renderer.resize();
     hud.resize();
@@ -262,6 +322,7 @@ async function boot() {
         ev.shots.push(...(e.shots ?? []));
       }
     }
+    touch?.setMode(state.ship.mode);
     const look = ctl?.look ?? { yaw: 0, pitch: 0 };
     renderer.frame(state, {
       dt: paused ? 0 : dt,
@@ -337,6 +398,7 @@ async function boot() {
     sim,
     asteroids, // for automated tests
     input,
+    touch,
     hud,
     audio,
     store,

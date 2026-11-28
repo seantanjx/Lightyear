@@ -3,6 +3,8 @@
 // can export the save to a file and import it back (also how an old server save is brought over).
 // We ask for persistent storage so the browser doesn't evict it under storage pressure.
 
+import { IS_TOUCH } from "./device.js";
+
 const LOCAL_KEY = "lightyear.save";
 
 export const status = { storage: "unknown", lastSavedAt: null, persistent: false };
@@ -80,18 +82,21 @@ export async function importSaveFile(file) {
 // --- device-local settings (not part of the game save) -------------------------------
 
 const SETTINGS_KEY = "lightyear.settings";
-export const SETTINGS_DEFAULTS = { sensitivity: 1, invertY: false, quality: "auto", volume: 0.7, muted: false };
+// steering: touch devices only, "stick" (on-screen virtual stick) or "tilt" (device orientation).
+export const SETTINGS_DEFAULTS = { sensitivity: 1, invertY: false, quality: "auto", volume: 0.7, muted: false, steering: "stick" };
 
-export function loadSettings() {
+// touch: phones/tablets never get the high preset (render/quality.js clampQuality), so a stored "high" reads as medium.
+export function loadSettings(touch = IS_TOUCH) {
   try {
     const s = JSON.parse(localStorage.getItem(SETTINGS_KEY)) ?? {};
     const num = (v, lo, hi, d) => (Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d);
     return {
       sensitivity: num(s.sensitivity, 0.2, 3, SETTINGS_DEFAULTS.sensitivity),
       invertY: s.invertY === true,
-      quality: ["low", "medium", "high", "auto"].includes(s.quality) ? s.quality : SETTINGS_DEFAULTS.quality,
+      quality: ["low", "medium", "high", "auto"].includes(s.quality) ? (touch && s.quality === "high" ? "medium" : s.quality) : SETTINGS_DEFAULTS.quality,
       volume: num(s.volume, 0, 1, SETTINGS_DEFAULTS.volume),
       muted: s.muted === true,
+      steering: s.steering === "tilt" ? "tilt" : "stick",
     };
   } catch {
     return { ...SETTINGS_DEFAULTS };

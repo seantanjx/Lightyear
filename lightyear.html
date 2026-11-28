@@ -4,7 +4,9 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
   <title>Lightyear</title>
   <link rel="icon" href="data:,">
   <style>
@@ -253,6 +255,101 @@ details > summary { cursor: pointer; color: var(--muted); margin: 10px 0; }
 .warn-text { color: var(--warn); margin-top: 6px; }
 
 @media (max-width: 900px) { #hint, #nav { display: none; } .controls { grid-template-columns: auto 1fr; } }
+
+/* ---------------------------------------------------------------------------------------
+   Touch (html.touch, set from main.js when device.js says this is a touch-first device)
+   --------------------------------------------------------------------------------------- */
+#touch, #rotate, .settings label.touch-only { display: none; }
+.touch .settings label.touch-only { display: flex; }
+.touch #touch { display: block; }
+
+.touch, .touch body { touch-action: manipulation; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; overscroll-behavior: none; }
+.touch #start { cursor: default; }
+.touch #hint { display: none; }
+
+/* layers: canvases < #touch (5) < #hud (6, panels that take taps: nav, arrival) < screens (20) < rotate (50) */
+.touch #touch { position: fixed; inset: 0; z-index: 5; pointer-events: none; touch-action: none; user-select: none; -webkit-user-select: none; }
+.touch #hud { z-index: 6; }
+.touch #target, .touch #speed, .touch #lander { pointer-events: none; }
+
+/* HUD panels sized for a ~390 px tall landscape screen, clear of the thumbs */
+.touch #target { top: calc(env(safe-area-inset-top, 0px) + 52px); left: max(10px, env(safe-area-inset-left, 0px)); width: 176px; padding: 6px 9px 7px; }
+.touch #target .t-name { font-size: 15px; }
+.touch #target #t-kind { display: none; }
+.touch #target dl { margin-top: 4px; gap: 1px 8px; font-size: 12px; }
+.touch #speed, .touch #lander { left: auto; bottom: auto; top: max(8px, env(safe-area-inset-top, 0px)); right: max(10px, env(safe-area-inset-right, 0px)); width: 196px; padding: 6px 9px 7px; }
+.touch #speed #s-value, .touch #lander #l-alt { font-size: 26px; }
+.touch #speed .s-scale, .touch #speed .muted.small, .touch #speed #s-cmp { display: none; }
+.touch #speed .s-bar { margin: 8px 0 2px; }
+.touch #lander .l-grid { margin-top: 4px; gap: 1px 8px; font-size: 12px; }
+.touch #lander .l-status { margin-top: 4px; padding-top: 3px; font-size: 10px; letter-spacing: 0; }
+.touch #lander .l-lbl, .touch #lander .tag.hover { display: none; }
+.touch #lander { width: 212px; }
+.touch #lander .l-grid dt:nth-of-type(4), .touch #lander .l-grid dd:nth-of-type(4) { display: none; } /* gravity: room for the thumbs */
+.touch #arrival { top: max(8px, env(safe-area-inset-top, 0px)); width: 250px; padding: 6px 9px; z-index: 6; pointer-events: none; font-size: 11px; }
+.touch #arrival h3 { font-size: 16px; }
+.touch #arrival dl { gap: 1px 8px; }
+.touch #toasts { top: 30%; }
+.touch #stats { bottom: 8px; }
+/* nav: an overlay panel opened from the top bar (overrides the max-width: 900px hide above) */
+.touch #nav { display: flex; top: 8px; right: max(8px, env(safe-area-inset-right, 0px)); bottom: 8px; width: min(300px, 46vw); z-index: 7; touch-action: pan-y; }
+.touch #nav.hidden { display: none; }
+.touch .n-list li { padding: 8px 14px; }
+.touch .n-scroll { overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+
+/* controls */
+.t-zone { position: absolute; top: 52px; bottom: 0; pointer-events: auto; touch-action: none; }
+.t-zone-l { left: 0; width: 40%; }
+.t-zone-r { right: 0; width: 60%; }
+.t-btn {
+  position: absolute; pointer-events: auto; touch-action: none; margin: 0; padding: 0;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
+  min-width: 56px; min-height: 52px; border-radius: 12px;
+  background: rgba(8, 16, 30, 0.42); border: 1px solid rgba(120, 190, 240, 0.4); color: var(--ink);
+  font: 700 13px/1.1 var(--mono); letter-spacing: 0.06em; text-shadow: 0 1px 2px #000;
+  -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px);
+  user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+}
+.t-btn small { font-size: 9px; font-weight: 400; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
+.t-btn:hover { background: rgba(8, 16, 30, 0.42); border-color: rgba(120, 190, 240, 0.4); }
+.t-btn.on, .t-btn.on:hover { background: rgba(120, 230, 255, 0.34); border-color: var(--accent); color: #fff; }
+.t-btn b { font-weight: 700; pointer-events: none; }
+.t-btn small { pointer-events: none; }
+
+.t-top { position: absolute; top: max(6px, env(safe-area-inset-top, 0px)); left: max(8px, env(safe-area-inset-left, 0px)); display: flex; gap: 6px; pointer-events: none; }
+.t-top .t-btn { position: static; min-width: 44px; width: 46px; height: 40px; min-height: 40px; border-radius: 9px; font-size: 12px; }
+.t-recenter { display: none !important; }
+.t-tilt .t-recenter { display: flex !important; }
+
+.t-roll { position: absolute; left: max(8px, env(safe-area-inset-left, 0px)); top: calc(50% + 12px); display: flex; gap: 8px; pointer-events: none; }
+.t-roll .t-btn { position: static; width: 56px; height: 56px; }
+
+.t-cluster {
+  position: absolute; right: max(12px, env(safe-area-inset-right, 0px)); bottom: max(12px, env(safe-area-inset-bottom, 0px));
+  display: grid; grid-template-columns: 62px 74px 88px; grid-template-rows: 52px 88px; gap: 8px; pointer-events: none;
+}
+.t-cluster .t-btn { position: static; width: 100%; height: 100%; }
+.t-a-align { grid-area: 1 / 1; }
+.t-a-stop { grid-area: 2 / 1; }
+.t-a-brake { grid-area: 1 / 2; }
+.t-a-thrust { grid-area: 2 / 2; }
+.t-a-boost { grid-area: 1 / 3; }
+.t-a-fire { grid-area: 2 / 3; border-radius: 50%; background: rgba(255, 93, 93, 0.3); border-color: rgba(255, 130, 130, 0.8); font-size: 16px; }
+.t-a-fire.on { background: rgba(255, 93, 93, 0.6); border-color: #ff9a9a; }
+.t-a-thrust { font-size: 14px; }
+.t-hover .t-a-stop { font-size: 12px; }
+
+.t-stick { position: fixed; left: 0; top: 0; width: 0; height: 0; pointer-events: none; }
+.t-stick::before { content: ""; position: absolute; left: -60px; top: -60px; width: 120px; height: 120px; border-radius: 50%; border: 2px solid rgba(120, 230, 255, 0.5); background: rgba(120, 230, 255, 0.08); }
+.t-knob { position: absolute; left: -26px; top: -26px; width: 52px; height: 52px; border-radius: 50%; background: rgba(120, 230, 255, 0.45); border: 2px solid var(--accent); }
+.t-tilt .t-stick { display: none; }
+
+/* portrait: ask for landscape (main.js pauses the game while this shows) */
+@media (orientation: portrait) {
+  .touch #rotate { display: flex; position: fixed; inset: 0; z-index: 50; align-items: center; justify-content: center; text-align: center; background: #03050b; color: var(--accent); font-size: 18px; letter-spacing: 0.08em; padding: 24px; }
+  .rot-icon { font-size: 64px; margin-bottom: 12px; }
+}
+@media (pointer: coarse) and (max-height: 500px) { .card { padding: 14px 20px; } .card h1 { font-size: 30px; } .pitch { margin-bottom: 10px; } }
 </style>
   <script type="importmap">{"imports": {"three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js", "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
 </head>
@@ -325,6 +422,8 @@ details > summary { cursor: pointer; color: var(--muted); margin: 10px 0; }
     <div id="hint">Esc pause · Tab target · Space/LMB mine · N nav · H hide HUD</div>
   </div>
 
+  <div id="touch" aria-label="Touch controls"></div>
+
   <div id="banner" hidden></div>
 
   <div id="start" class="screen">
@@ -342,8 +441,11 @@ details > summary { cursor: pointer; color: var(--muted); margin: 10px 0; }
       <h2>Paused</h2>
       <button id="resume" type="button" class="primary">Resume</button>
       <div class="settings">
-        <label>Mouse sensitivity <input id="set-sens" type="range" min="0.2" max="3" step="0.1"><output id="set-sens-v"></output></label>
-        <label>Invert Y (mouse up = nose down) <input id="set-inv" type="checkbox"></label>
+        <label><span id="lbl-sens">Mouse sensitivity</span> <input id="set-sens" type="range" min="0.2" max="3" step="0.1"><output id="set-sens-v"></output></label>
+        <label><span id="lbl-inv">Invert Y (mouse up = nose down)</span> <input id="set-inv" type="checkbox"></label>
+        <label class="touch-only">Steering
+          <select id="set-steer"><option value="stick">stick</option><option value="tilt">tilt</option></select>
+        </label>
         <label>Quality
           <select id="set-quality"><option>low</option><option>medium</option><option>high</option><option>auto</option></select>
         </label>
@@ -363,6 +465,8 @@ details > summary { cursor: pointer; color: var(--muted); margin: 10px 0; }
       <button id="pause-new" type="button" class="danger">New game</button>
     </div>
   </div>
+
+  <div id="rotate"><div><div class="rot-icon">&#8635;</div>Rotate your phone to landscape</div></div>
 
   <script>globalThis.__LY_WORKERS = {"rockworker.js": "const __mods = Object.create(null);\n// ---- data.js\n__mods[\"data.js\"] = (() => {\n// The universe: real bodies at real distances, in 3D.\n//\n// World frame (Three.js convention, Y up): x = ecliptic X (towards the March equinox),\n// y = ecliptic north, z = -ecliptic Y. The ecliptic plane is the XZ plane.\n//\n// Precision: a float64 at 1.7e16 km (Kepler-452) has a ULP of ~4 km, so absolute coordinates\n// are useless for flying near a distant planet. Every body therefore lives in a *system*\n// (its host star) and stores `local`, its float64 offset from that star. Only star positions\n// (`abs`, relative to the Sun) are absolute. The ship does the same (sim.js).\n//\n// Solar System planets sit at their mean heliocentric longitude for GAME_EPOCH (circular,\n// static orbits, in the ecliptic). Stars are placed at their real distance along their real\n// right ascension and declination. Exoplanets sit on their real semi-major axis at a fixed\n// pseudo-random angle; transiting systems get an orbit plane edge-on to the Sun, as observed.\n// Moons orbit in their planet's equatorial plane (spin poles are IAU values).\n//\n// Units: km. Radii are approximate where only a mass or radius estimate exists. Asteroid\n// mean longitudes are approximate (good to tens of degrees); everything else is close.\n\nconst KM_PER_AU = 149_597_870.7;\nconst KM_PER_LY = 9_460_730_472_580.8;\nconst C_KM_S = 299_792.458;\nconst R_EARTH = 6371;\nconst R_JUPITER = 69_911;\nconst R_SUN = 696_340;\n\nconst GAME_EPOCH = Date.UTC(2026, 10, 27); // the day the game was born\nconst J2000 = Date.UTC(2000, 0, 1, 12);\nconst DAYS = (GAME_EPOCH - J2000) / 86_400_000;\nconst DEG = Math.PI / 180;\nconst OBLIQUITY = 23.4393 * DEG;\n\n// --- frames ---------------------------------------------------------------------\n\n// Ecliptic (x, y, z-north) -> world (x, y-up, z).\nconst eclToWorld = ([x, y, z]) => [x, z, -y];\n\n// Equatorial unit vector from right ascension / declination (radians) -> world.\nfunction equatorialToWorld(ra, dec) {\n  const x = Math.cos(dec) * Math.cos(ra);\n  const y = Math.cos(dec) * Math.sin(ra);\n  const z = Math.sin(dec);\n  return eclToWorld([x, y * Math.cos(OBLIQUITY) + z * Math.sin(OBLIQUITY), -y * Math.sin(OBLIQUITY) + z * Math.cos(OBLIQUITY)]);\n}\n\n// Deterministic hash of a string -> [0, 1).\nfunction hash01(name) {\n  let h = 2166136261;\n  for (const ch of name) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);\n  h ^= h >>> 13;\n  h = Math.imul(h, 0x5bd1e995);\n  h ^= h >>> 15;\n  return (h >>> 0) / 2 ** 32;\n}\n// v1 used this unmixed FNV variant for exoplanet/Moon angles; kept for save migration.\nfunction legacyHashAngle(name) {\n  let h = 2166136261;\n  for (const ch of name) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);\n  return ((h >>> 0) / 2 ** 32) * 2 * Math.PI;\n}\n\nconst cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];\nconst unit = (a) => {\n  const l = Math.hypot(...a);\n  return [a[0] / l, a[1] / l, a[2] / l];\n};\n// Two unit vectors spanning the plane with normal n.\nfunction planeBasis(n) {\n  const ref = Math.abs(n[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];\n  const u = unit(cross(ref, n));\n  return [u, cross(n, u)];\n}\nconst onCircle = (n, r, ang) => {\n  const [u, v] = planeBasis(n);\n  return [0, 1, 2].map((i) => r * (Math.cos(ang) * u[i] + Math.sin(ang) * v[i]));\n};\n\nconst ECLIPTIC_NORTH = [0, 1, 0];\nconst pole = (raDeg, decDeg) => equatorialToWorld(raDeg * DEG, decDeg * DEG);\n\n// --- catalogue ------------------------------------------------------------------\n//\n// look.kind is the renderer's surface model:\n//   earth terran ocean rocky cratered mars venus hazy volcanic lava icy gas hotgas ice star\n// look.atmo: [colour, density 0..1] or null.\n\nconst SOLAR_PLANETS = [\n  // name, type, a (AU), mean longitude J2000 (deg), rate (deg/day), radius, colour, kind, atmo, pole RA/Dec, rotation (h)\n  [\"Mercury\", \"planet\", 0.387, 252.25, 4.09233, 2440, \"#a8a29e\", \"cratered\", null, [281.01, 61.41], 1407.6],\n  [\"Venus\", \"planet\", 0.723, 181.98, 1.60213, 6052, \"#e7c58a\", \"venus\", [\"#f3d9a0\", 0.9], [272.76, 67.16], -5832.5],\n  [\"Earth\", \"planet\", 1.0, 100.46, 0.985609, 6371, \"#4f8fe0\", \"earth\", [\"#6fa8ff\", 0.6], [0, 90], 23.934],\n  [\"Mars\", \"planet\", 1.524, 355.43, 0.524033, 3390, \"#d0603a\", \"mars\", [\"#e8a27c\", 0.2], [317.68, 52.89], 24.623],\n  [\"Jupiter\", \"gas giant\", 5.203, 34.4, 0.083085, 69_911, \"#d9b38c\", \"gas\", [\"#e8d2b0\", 0.35], [268.06, 64.5], 9.925],\n  [\"Saturn\", \"gas giant\", 9.537, 49.94, 0.03346, 58_232, \"#e3cf9a\", \"gas\", [\"#efe0b8\", 0.35], [40.59, 83.54], 10.656],\n  [\"Uranus\", \"ice giant\", 19.19, 313.23, 0.011732, 25_362, \"#9fdcde\", \"ice\", [\"#b8f0f0\", 0.45], [257.31, -15.18], -17.24],\n  [\"Neptune\", \"ice giant\", 30.07, 304.88, 0.005981, 24_622, \"#4a6fe3\", \"ice\", [\"#6f95ff\", 0.5], [299.36, 43.46], 16.11],\n  [\"Pluto\", \"dwarf planet\", 39.48, 238.93, 0.003968, 1188, \"#c9b6a0\", \"icy\", null, [132.99, -6.16], -153.3],\n  // Main-belt dwarf planet and protoplanets (longitudes approximate)\n  [\"Ceres\", \"dwarf planet\", 2.767, 153.0, 0.214, 470, \"#8f8a84\", \"cratered\", null, [291.42, 66.76], 9.07],\n  [\"Vesta\", \"asteroid\", 2.362, 307.0, 0.2716, 263, \"#a59b8c\", \"cratered\", null, [309.03, 42.23], 5.342],\n  [\"Pallas\", \"asteroid\", 2.773, 215.0, 0.2135, 256, \"#9a958c\", \"cratered\", null, [33.0, -3.0], 7.81],\n];\n\nconst RINGS = {\n  Saturn: { inner: 74_500, outer: 136_800, color: \"#d9c9a3\", opacity: 0.9 },\n  Uranus: { inner: 41_837, outer: 51_149, color: \"#9aa7a8\", opacity: 0.25 },\n};\n\n// parent, name, orbit radius (km), radius (km), colour, kind, atmo, type\nconst MOONS = [\n  [\"Earth\", \"Moon\", 384_400, 1737, \"#c8c8c8\", \"cratered\", null, \"moon\"],\n  [\"Jupiter\", \"Io\", 421_700, 1822, \"#e8d36a\", \"volcanic\", null, \"moon\"],\n  [\"Jupiter\", \"Europa\", 671_034, 1561, \"#d9cbb0\", \"icy\", null, \"moon\"],\n  [\"Jupiter\", \"Ganymede\", 1_070_412, 2634, \"#9c9184\", \"cratered\", null, \"moon\"],\n  [\"Jupiter\", \"Callisto\", 1_882_709, 2410, \"#6f665c\", \"cratered\", null, \"moon\"],\n  [\"Saturn\", \"Enceladus\", 237_948, 252, \"#f2f4f6\", \"icy\", null, \"moon\"],\n  [\"Saturn\", \"Titan\", 1_221_870, 2575, \"#d99a45\", \"hazy\", [\"#e0a050\", 1.0], \"moon\"],\n  [\"Neptune\", \"Triton\", 354_759, 1353, \"#d8c4bd\", \"icy\", [\"#c0d0e0\", 0.1], \"moon\"],\n  [\"Pluto\", \"Charon\", 19_591, 606, \"#9a948e\", \"cratered\", null, \"moon\"],\n];\n\n// name, distance (ly), RA (h), Dec (deg), radius (R_sun), colour, T (K), L (L_sun), transiting, planets\n// planets: [name, a (AU), radius (R_earth), type, colour, kind, atmo]\nconst STARS = [\n  [\"Proxima Centauri\", 4.24, 14.495, -62.68, 0.154, \"#ff8a5c\", 3042, 0.0017, false, [\n    [\"Proxima d\", 0.029, 0.8, \"rocky planet\", \"#b9a58f\", \"rocky\", null],\n    [\"Proxima b\", 0.0485, 1.07, \"rocky planet\", \"#c98d6b\", \"terran\", [\"#c9a0ff\", 0.3]],\n  ]],\n  [\"Alpha Centauri\", 4.37, 14.66, -60.83, 1.22, \"#fff1c9\", 5790, 1.52, false, []],\n  [\"Barnard's Star\", 5.96, 17.963, 4.69, 0.187, \"#ff7a50\", 3134, 0.0035, false, [\n    [\"Barnard b\", 0.0188, 0.8, \"rocky planet\", \"#a58e7a\", \"cratered\", null],\n  ]],\n  [\"Sirius\", 8.6, 6.752, -16.72, 1.71, \"#cfe0ff\", 9940, 25.4, false, []],\n  [\"Epsilon Eridani\", 10.5, 3.549, -9.46, 0.735, \"#ffd29a\", 5084, 0.34, false, [\n    [\"Epsilon Eridani b\", 3.48, 11.2, \"gas giant\", \"#c7a27a\", \"gas\", [\"#d8b890\", 0.35]],\n  ]],\n  [\"Ross 128\", 11.0, 11.795, 0.8, 0.197, \"#ff7f55\", 3192, 0.0036, false, [\n    [\"Ross 128 b\", 0.0496, 1.1, \"rocky planet\", \"#b48a6c\", \"terran\", [\"#ffc0a0\", 0.3]],\n  ]],\n  [\"Tau Ceti\", 11.9, 1.734, -15.94, 0.793, \"#ffe6b0\", 5344, 0.52, false, [\n    [\"Tau Ceti e\", 0.538, 1.8, \"super-Earth\", \"#c4a37f\", \"venus\", [\"#f0d8a8\", 0.7]],\n    [\"Tau Ceti f\", 1.334, 1.8, \"super-Earth\", \"#8fa3b8\", \"icy\", [\"#c8dcf0\", 0.3]],\n  ]],\n  [\"Wolf 1061\", 14.0, 16.506, -12.66, 0.307, \"#ff8a5a\", 3342, 0.01, false, [\n    [\"Wolf 1061 c\", 0.089, 1.6, \"super-Earth\", \"#a9947c\", \"terran\", [\"#ffd0b0\", 0.35]],\n  ]],\n  [\"Gliese 581\", 20.5, 15.322, -7.72, 0.299, \"#ff8556\", 3480, 0.012, false, [\n    [\"Gliese 581 e\", 0.0285, 1.1, \"rocky planet\", \"#b3876a\", \"lava\", null],\n    [\"Gliese 581 c\", 0.0729, 1.6, \"super-Earth\", \"#a07c66\", \"venus\", [\"#e8b890\", 0.6]],\n  ]],\n  [\"TRAPPIST-1\", 40.7, 23.108, -5.04, 0.119, \"#ff6a45\", 2566, 0.00055, true, [\n    [\"TRAPPIST-1 b\", 0.01154, 1.12, \"rocky planet\", \"#b06b52\", \"lava\", null],\n    [\"TRAPPIST-1 c\", 0.0158, 1.1, \"rocky planet\", \"#b98a6e\", \"venus\", [\"#e0a080\", 0.5]],\n    [\"TRAPPIST-1 d\", 0.02227, 0.79, \"rocky planet\", \"#9aa6a0\", \"ocean\", [\"#a0c8ff\", 0.4]],\n    [\"TRAPPIST-1 e\", 0.02925, 0.92, \"rocky planet\", \"#6f9ab5\", \"terran\", [\"#9cc4ff\", 0.5]],\n    [\"TRAPPIST-1 f\", 0.03849, 1.05, \"rocky planet\", \"#7fa7c4\", \"ocean\", [\"#b0d0ff\", 0.4]],\n    [\"TRAPPIST-1 g\", 0.04683, 1.13, \"rocky planet\", \"#8fb0c9\", \"icy\", [\"#c8e0ff\", 0.3]],\n    [\"TRAPPIST-1 h\", 0.06189, 0.76, \"rocky planet\", \"#b7c3cc\", \"icy\", null],\n  ]],\n  [\"55 Cancri\", 41.0, 8.884, 28.33, 0.943, \"#ffdca0\", 5196, 0.58, true, [\n    [\"55 Cancri e\", 0.0154, 1.88, \"lava world\", \"#e0643a\", \"lava\", [\"#ff8040\", 0.3]],\n    [\"55 Cancri b\", 0.115, 9.0, \"gas giant\", \"#cfae86\", \"hotgas\", [\"#ffc890\", 0.4]],\n    [\"55 Cancri c\", 0.24, 7.0, \"gas giant\", \"#bfa588\", \"gas\", [\"#e0c8a0\", 0.35]],\n    [\"55 Cancri f\", 0.77, 6.5, \"gas giant\", \"#a9b59a\", \"gas\", [\"#c8d8b0\", 0.35]],\n    [\"55 Cancri d\", 5.76, 13.0, \"gas giant\", \"#c8b79c\", \"gas\", [\"#e0d0b8\", 0.35]],\n  ]],\n  [\"LHS 1140\", 48.8, 0.75, -15.27, 0.21, \"#ff7c52\", 3216, 0.0044, true, [\n    [\"LHS 1140 b\", 0.0936, 1.73, \"super-Earth\", \"#86a7bf\", \"ocean\", [\"#a8c8ff\", 0.5]],\n  ]],\n  [\"51 Pegasi\", 50.6, 22.958, 20.77, 1.15, \"#fff0c4\", 5768, 1.36, false, [\n    [\"51 Pegasi b\", 0.0527, 21.0, \"hot Jupiter\", \"#e39a5c\", \"hotgas\", [\"#ffb070\", 0.45]],\n  ]],\n  [\"TOI-700\", 101.4, 6.476, -65.58, 0.42, \"#ff9a66\", 3480, 0.023, true, [\n    [\"TOI-700 d\", 0.163, 1.07, \"rocky planet\", \"#7f9fae\", \"terran\", [\"#a0c0ff\", 0.45]],\n  ]],\n  [\"HD 209458\", 159, 22.063, 18.88, 1.2, \"#fff2cf\", 6065, 1.77, true, [\n    [\"HD 209458 b\", 0.047, 15.2, \"hot Jupiter\", \"#e08a54\", \"hotgas\", [\"#ffa060\", 0.5]],\n  ]],\n  [\"Kepler-186\", 579, 19.909, 43.95, 0.52, \"#ffa070\", 3755, 0.055, true, [\n    [\"Kepler-186 f\", 0.432, 1.17, \"rocky planet\", \"#8a9fb0\", \"terran\", [\"#b0c8ff\", 0.45]],\n  ]],\n  [\"Kepler-22\", 635, 19.281, 47.88, 0.98, \"#ffe2a8\", 5518, 0.79, true, [\n    [\"Kepler-22 b\", 0.849, 2.1, \"super-Earth\", \"#6fa0c2\", \"ocean\", [\"#90c0ff\", 0.55]],\n  ]],\n  [\"Kepler-452\", 1800, 19.738, 44.28, 1.11, \"#ffe8b4\", 5757, 1.2, true, [\n    [\"Kepler-452 b\", 1.046, 1.6, \"super-Earth\", \"#86aab8\", \"terran\", [\"#a0c8ff\", 0.55]],\n  ]],\n];\n\n// --- build ------------------------------------------------------------------------\n\nconst slug = (name) => name.toLowerCase().replace(/[^a-z0-9]+/g, \"-\");\n\nfunction buildBodies() {\n  const bodies = [];\n  const add = (b) => {\n    b.id = slug(b.name);\n    b.abs = b.sys === b.id ? b.abs : null; // filled below for non-stars\n    bodies.push(b);\n    return b;\n  };\n\n  const star = ({ name, abs, ly, radius, color, temperature, luminosity }) => {\n    const id = slug(name);\n    return add({\n      name, type: \"star\", system: name === \"Sun\" ? \"Solar System\" : name, sys: id, parent: null,\n      local: [0, 0, 0], abs, ly, radius, color, temperature, luminosity, orbit: 0,\n      pole: ECLIPTIC_NORTH, rotationHours: 600, look: { kind: \"star\", atmo: null },\n    });\n  };\n\n  const sun = star({ name: \"Sun\", abs: [0, 0, 0], ly: 0, radius: R_SUN, color: \"#ffd76a\", temperature: 5772, luminosity: 1 });\n  sun.legacy = [0, 0];\n  for (const [name, type, a, L0, rate, radius, color, kind, atmo, [pra, pdec], rot] of SOLAR_PLANETS) {\n    const L = (L0 + rate * DAYS) * DEG;\n    const r = a * KM_PER_AU;\n    const b = add({\n      name, type, system: \"Solar System\", sys: sun.id, parent: sun.id, orbit: r, radius, color,\n      local: eclToWorld([r * Math.cos(L), r * Math.sin(L), 0]),\n      pole: pole(pra, pdec), rotationHours: rot, look: { kind, atmo }, rings: RINGS[name] ?? null,\n    });\n    b.legacy = [r * Math.cos(L), r * Math.sin(L)];\n  }\n  const byName = (n) => bodies.find((b) => b.name === n);\n  for (const [parentName, name, orbit, radius, color, kind, atmo, type] of MOONS) {\n    const p = byName(parentName);\n    // The Moon orbits near the ecliptic; the others in their planet's equatorial plane.\n    const plane = name === \"Moon\" ? ECLIPTIC_NORTH : p.pole;\n    const off = onCircle(plane, orbit, hash01(name) * 2 * Math.PI);\n    add({\n      name, type, system: p.system, sys: p.sys, parent: p.id, orbit, radius, color,\n      local: [p.local[0] + off[0], p.local[1] + off[1], p.local[2] + off[2]],\n      pole: plane, rotationHours: 0, look: { kind, atmo },\n    });\n    if (name === \"Moon\") {\n      const ang = legacyHashAngle(\"Moon\");\n      bodies.at(-1).legacy = [p.legacy[0] + orbit * Math.cos(ang), p.legacy[1] + orbit * Math.sin(ang)];\n    }\n  }\n\n  for (const [name, ly, raH, decDeg, rSun, color, temperature, luminosity, transiting, planets] of STARS) {\n    const ra = (raH / 24) * 2 * Math.PI;\n    const dir = equatorialToWorld(ra, decDeg * DEG);\n    const d = ly * KM_PER_LY;\n    const s = star({ name, abs: dir.map((c) => c * d), ly, radius: rSun * R_SUN, color, temperature, luminosity });\n    s.legacy = [d * Math.cos(ra), d * Math.sin(ra)];\n    // Orbit plane: transiting systems are seen edge-on from the Sun, so the orbit normal is\n    // perpendicular to the line of sight; others get a pseudo-random tilt.\n    const h = hash01(name + \"/plane\");\n    let n;\n    if (transiting) {\n      const [u, v] = planeBasis(dir);\n      n = unit([0, 1, 2].map((i) => Math.cos(h * 2 * Math.PI) * u[i] + Math.sin(h * 2 * Math.PI) * v[i]));\n    } else {\n      const z = 2 * hash01(name + \"/z\") - 1;\n      const t = h * 2 * Math.PI;\n      n = [Math.sqrt(1 - z * z) * Math.cos(t), z, Math.sqrt(1 - z * z) * Math.sin(t)];\n    }\n    s.pole = n;\n    for (const [pname, a, rEarth, type, pcolor, kind, atmo] of planets) {\n      const r = a * KM_PER_AU;\n      const b = add({\n        name: pname, type, system: name, sys: s.id, parent: s.id, orbit: r, radius: rEarth * R_EARTH, color: pcolor,\n        local: onCircle(n, r, hash01(pname) * 2 * Math.PI), pole: n, rotationHours: 20 + hash01(pname + \"/rot\") * 40,\n        look: { kind, atmo }, rings: null,\n      });\n      const ang = legacyHashAngle(pname);\n      b.legacy = [s.legacy[0] + r * Math.cos(ang), s.legacy[1] + r * Math.sin(ang)];\n    }\n  }\n\n  const byId = Object.fromEntries(bodies.map((b) => [b.id, b]));\n  for (const b of bodies) {\n    const st = byId[b.sys];\n    b.abs = [st.abs[0] + b.local[0], st.abs[1] + b.local[1], st.abs[2] + b.local[2]];\n  }\n  return bodies;\n}\n\nconst BODIES = buildBodies();\nconst BODY_BY_ID = Object.fromEntries(BODIES.map((b) => [b.id, b]));\nconst STAR_LIST = BODIES.filter((b) => b.type === \"star\");\n\n// --- asteroid fields ---------------------------------------------------------------\n//\n// Real belts are almost empty (mean spacing in the main belt is ~1e6 km), so there is\n// nothing to dodge. Gameplay fields are dense *clusters* placed inside the real belts, plus\n// Saturn's rings. Each field has a frame (centre in system-local km, orthonormal basis) and\n// a rock profile; rocks themselves are generated on demand by asteroids.js.\n//\n// Inside a field the drive is limited to `cap` km/s (rocks must stay visible long enough to\n// dodge), and the boundary counts as a surface for the well limit, so you slow on approach.\n\nconst FIELD_PROFILES = {\n  // Clusters: km-sized rocks you can see and dodge at ~100 km/s, plus sparse giants.\n  cluster: {\n    cap: 120,\n    octaves: [\n      { cell: 40, perCell: 2.1, rMin: 0.25, rMax: 4, view: 340 },\n      { cell: 1500, perCell: 0.5, rMin: 8, rMax: 45, view: 9000 },\n    ],\n  },\n  // Whole belts (main, Kuiper): sparse big rocks everywhere in the belt, so slowing down\n  // anywhere in it shows asteroids. No drive limit; above sweepMaxSpeed rocks are passed in\n  // a blur and don't collide (the clusters are where dodging happens).\n  belt: {\n    cap: Infinity,\n    sweepMaxSpeed: 3000,\n    octaves: [{ cell: 900, perCell: 0.5, rMin: 1.5, rMax: 30, view: 7000 }],\n  },\n  // Saturn's rings: dense boulders in a thin sheet. Slow, tight flying.\n  ring: {\n    cap: 12,\n    octaves: [\n      { cell: 2.5, perCell: 1.5, rMin: 0.01, rMax: 0.25, view: 45 },\n      { cell: 30, perCell: 0.8, rMin: 0.3, rMax: 1.6, view: 400 },\n    ],\n  },\n};\n\nfunction buildFields() {\n  const fields = [];\n  const IDENT = [[1, 0, 0], [0, 1, 0], [0, 0, 1]]; // basis rows: x, y, z axes in system frame\n  const cluster = (id, name, sys, center, radius) =>\n    fields.push({ id, name, sys, shape: \"sphere\", profile: \"cluster\", center, radius, basis: IDENT, seed: Math.floor(hash01(id) * 2 ** 31) });\n  const sunPlanet = (n) => BODY_BY_ID[n];\n\n  // Debris clouds trail the big asteroids along their orbits (offset, so the body itself\n  // stays reachable without crossing the field), plus scattered belt clusters.\n  const trailing = (id, km) => {\n    const p = sunPlanet(id).local;\n    const t = unit([-p[2], 0, p[0]]); // opposite to the prograde direction\n    return [p[0] + t[0] * km, p[1], p[2] + t[2] * km];\n  };\n  cluster(\"ceres-field\", \"Ceres debris field\", \"sun\", trailing(\"ceres\", 40_000), 14_000);\n  cluster(\"vesta-field\", \"Vesta debris field\", \"sun\", trailing(\"vesta\", 30_000), 10_000);\n  cluster(\"pallas-field\", \"Pallas debris field\", \"sun\", trailing(\"pallas\", 30_000), 9_000);\n  for (let i = 0; i < 100; i++) {\n    const h = (k) => hash01(`belt/${i}/${k}`);\n    const r = (2.15 + h(\"r\") * 1.1) * KM_PER_AU;\n    const L = h(\"L\") * 2 * Math.PI;\n    const z = (h(\"z\") - 0.5) * 0.12 * r;\n    cluster(`belt-${i}`, `Belt cluster ${String(i + 1).padStart(2, \"0\")}`, \"sun\", eclToWorld([r * Math.cos(L), r * Math.sin(L), z]), 4000 + h(\"R\") * 8000);\n  }\n  // Jupiter trojans, \u00b160\u00b0 from Jupiter along its orbit.\n  const jup = sunPlanet(\"jupiter\").local;\n  const jupL = Math.atan2(-jup[2], jup[0]);\n  const jupR = Math.hypot(jup[0], jup[2]);\n  for (const [tag, off] of [[\"L4\", 60], [\"L5\", -60]]) {\n    const L = jupL + off * DEG;\n    cluster(`trojans-${tag}`, `Jupiter trojans (${tag})`, \"sun\", eclToWorld([jupR * Math.cos(L), jupR * Math.sin(L), 0]), 15_000);\n  }\n  // Kuiper belt: around Pluto and Charon, plus scattered clusters.\n  cluster(\"pluto-field\", \"Pluto debris field\", \"sun\", trailing(\"pluto\", 40_000), 12_000);\n  for (let i = 0; i < 20; i++) {\n    const h = (k) => hash01(`kuiper/${i}/${k}`);\n    const r = (32 + h(\"r\") * 16) * KM_PER_AU;\n    const L = h(\"L\") * 2 * Math.PI;\n    cluster(`kuiper-${i}`, `Kuiper cluster ${i + 1}`, \"sun\", eclToWorld([r * Math.cos(L), r * Math.sin(L), (h(\"z\") - 0.5) * 0.2 * r]), 8000 + h(\"R\") * 12_000);\n  }\n  // Exo debris belts: Epsilon Eridani (~3 AU) and Tau Ceti (~10 AU), in each system's plane.\n  for (const [starId, au, n] of [[\"epsilon-eridani\", 3, 10], [\"tau-ceti\", 10, 8]]) {\n    const st = BODY_BY_ID[starId];\n    for (let i = 0; i < n; i++) {\n      const h = (k) => hash01(`${starId}/${i}/${k}`);\n      cluster(`${starId}-belt-${i}`, `${st.name} belt cluster ${i + 1}`, starId, onCircle(st.pole, au * KM_PER_AU * (0.9 + 0.2 * h(\"r\")), h(\"L\") * 2 * Math.PI), 5000 + h(\"R\") * 7000);\n    }\n  }\n  // Saturn's rings: field frame y axis = Saturn's pole.\n  const sat = sunPlanet(\"saturn\");\n  const y = sat.pole;\n  const x = planeBasis(y)[0];\n  const z = cross(x, y); // right-handed: x \u00d7 y = z\n  fields.push({\n    id: \"saturn-rings\", name: \"Saturn's rings\", sys: \"sun\", shape: \"ring\", profile: \"ring\",\n    center: sat.local, inner: RINGS.Saturn.inner, outer: RINGS.Saturn.outer, halfThickness: 0.8,\n    // Real gaps (km from Saturn's centre): Colombo/Maxwell are tiny; Cassini division is not.\n    gaps: [[117_580, 122_170], [133_400, 133_750]],\n    basis: [x, y, z], seed: Math.floor(hash01(\"saturn-rings\") * 2 ** 31),\n  });\n  // Ambient belts around the Sun (ecliptic plane; the frame's y axis is ecliptic north).\n  const IDENT_B = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];\n  for (const [id, name, inner, outer, half] of [\n    [\"main-belt\", \"Main asteroid belt\", 2.1, 3.3, 0.12],\n    [\"kuiper-belt\", \"Kuiper belt\", 30, 50, 4],\n  ]) {\n    fields.push({\n      id, name, sys: \"sun\", shape: \"belt\", profile: \"belt\", center: [0, 0, 0],\n      inner: inner * KM_PER_AU, outer: outer * KM_PER_AU, halfThickness: half * KM_PER_AU,\n      basis: IDENT_B, seed: Math.floor(hash01(id) * 2 ** 31),\n    });\n  }\n  return fields;\n}\n\nconst FIELDS = buildFields();\nconst FIELD_BY_ID = Object.fromEntries(FIELDS.map((f) => [f.id, f]));\n\nreturn { KM_PER_AU, KM_PER_LY, C_KM_S, R_EARTH, R_JUPITER, R_SUN, eclToWorld, equatorialToWorld, hash01, BODIES, BODY_BY_ID, STAR_LIST, FIELD_PROFILES, FIELDS, FIELD_BY_ID };\n})();\n// ---- asteroids.js\n__mods[\"asteroids.js\"] = (() => {\n// Asteroid fields: deterministic, on-demand rock generation and swept collision. Pure, no DOM.\n//\n// A field (data.js FIELDS) has a frame: `center` (system-local km) and `basis` (three\n// orthonormal row vectors, the field's x/y/z axes in the system frame). Rocks live in\n// field-local coordinates on a grid of cells per octave; each cell's rocks are a pure\n// function of (field seed, octave, cell index), so the renderer and the simulation see the\n// same rocks without storing any. Sphere fields use a 3D grid; ring fields a 2D grid in the\n// ring plane (field-local y is the ring normal).\n\nconst { FIELD_PROFILES } = __mods[\"data.js\"];\n\n// --- frames ------------------------------------------------------------------------\n\nfunction toFieldLocal(field, p) {\n  const d0 = p[0] - field.center[0];\n  const d1 = p[1] - field.center[1];\n  const d2 = p[2] - field.center[2];\n  const [bx, by, bz] = field.basis;\n  return [d0 * bx[0] + d1 * bx[1] + d2 * bx[2], d0 * by[0] + d1 * by[1] + d2 * by[2], d0 * bz[0] + d1 * bz[1] + d2 * bz[2]];\n}\n\nfunction fromFieldLocal(field, q) {\n  const [bx, by, bz] = field.basis;\n  return [0, 1, 2].map((i) => field.center[i] + q[0] * bx[i] + q[1] * by[i] + q[2] * bz[i]);\n}\n\n// Direction (no translation) field-local -> system.\nfunction dirFromFieldLocal(field, v) {\n  const [bx, by, bz] = field.basis;\n  return [0, 1, 2].map((i) => v[0] * bx[i] + v[1] * by[i] + v[2] * bz[i]);\n}\n\nconst profileOf = (field) => FIELD_PROFILES[field.profile];\nconst fieldCap = (field) => profileOf(field).cap;\nconst maxRockRadius = (field) => Math.max(...profileOf(field).octaves.map((o) => o.rMax));\n\n// Distance (km) from field-local point q to the field's boundary; negative inside.\nfunction fieldDistance(field, q) {\n  if (field.shape === \"sphere\") return Math.hypot(q[0], q[1], q[2]) - field.radius;\n  const rho = Math.hypot(q[0], q[2]);\n  const dr = Math.max(field.inner - rho, rho - field.outer);\n  const dy = Math.abs(q[1]) - field.halfThickness;\n  if (dr <= 0 && dy <= 0) return Math.max(dr, dy);\n  return Math.hypot(Math.max(dr, 0), Math.max(dy, 0));\n}\n\n// --- hashing -----------------------------------------------------------------------\n\nfunction mix(h) {\n  h ^= h >>> 16;\n  h = Math.imul(h, 0x7feb352d);\n  h ^= h >>> 15;\n  h = Math.imul(h, 0x846ca68b);\n  h ^= h >>> 16;\n  return h >>> 0;\n}\nfunction hashCell(seed, oct, ix, iy, iz) {\n  let h = mix(seed ^ Math.imul(oct + 1, 0x9e3779b1));\n  h = mix(h ^ Math.imul(ix | 0, 0x85ebca6b));\n  h = mix(h ^ Math.imul(iy | 0, 0xc2b2ae35));\n  h = mix(h ^ Math.imul(iz | 0, 0x27d4eb2f));\n  return h;\n}\n// Small deterministic PRNG (mulberry32).\nfunction rng(seed) {\n  let a = seed >>> 0;\n  return () => {\n    a = (a + 0x6d2b79f5) >>> 0;\n    let t = Math.imul(a ^ (a >>> 15), 1 | a);\n    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;\n    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;\n  };\n}\n\n// Trilinear value noise in [0, 1].\nfunction valueNoise(seed, x, y, z) {\n  const xi = Math.floor(x), yi = Math.floor(y), zi = Math.floor(z);\n  const fx = x - xi, fy = y - yi, fz = z - zi;\n  const s = (t) => t * t * (3 - 2 * t);\n  const u = s(fx), v = s(fy), w = s(fz);\n  const g = (a, b, c) => hashCell(seed, 97, xi + a, yi + b, zi + c) / 4294967296;\n  const l = (a, b, t) => a + (b - a) * t;\n  return l(\n    l(l(g(0, 0, 0), g(1, 0, 0), u), l(g(0, 1, 0), g(1, 1, 0), u), v),\n    l(l(g(0, 0, 1), g(1, 0, 1), u), l(g(0, 1, 1), g(1, 1, 1), u), v),\n    w,\n  );\n}\n\n// Rock density multiplier 0..~1.3 at field-local point q.\nfunction density(field, q) {\n  if (field.shape === \"sphere\") {\n    const s2 = (q[0] * q[0] + q[1] * q[1] + q[2] * q[2]) / (field.radius * field.radius);\n    if (s2 >= 1) return 0;\n    const k = field.radius / 4;\n    const clump = valueNoise(field.seed, q[0] / k, q[1] / k, q[2] / k);\n    return (1 - s2) ** 1.5 * (0.35 + 1.0 * clump);\n  }\n  const rho = Math.hypot(q[0], q[2]);\n  if (rho < field.inner || rho > field.outer) return 0;\n  if (field.shape === \"belt\") {\n    if (Math.abs(q[1]) > field.halfThickness) return 0;\n    // Thinner towards the edges and the top/bottom, with large-scale clumps.\n    const k = 3e6;\n    const edge = Math.min(1, (rho - field.inner) / (0.15 * (field.outer - field.inner)), (field.outer - rho) / (0.15 * (field.outer - field.inner)));\n    return edge * (1 - (q[1] / field.halfThickness) ** 2) * (0.25 + valueNoise(field.seed, q[0] / k, q[1] / k, q[2] / k));\n  }\n  for (const [a, b] of field.gaps ?? []) if (rho > a && rho < b) return 0.03;\n  // Ringlets: radial bands of varying density, like the real thing.\n  const band = valueNoise(field.seed, rho / 900, 0.5, 0.5) * 0.7 + valueNoise(field.seed + 1, rho / 90, 0.5, 0.5) * 0.3;\n  return 0.25 + band;\n}\n\n// --- rocks -------------------------------------------------------------------------\n\n// Rocks of one cell. Each rock: { x, y, z (field-local km), r (km), seed (uint32), oct }.\nfunction cellRocks(field, oi, ix, iy, iz, out) {\n  const oct = profileOf(field).octaves[oi];\n  const C = oct.cell;\n  const ring = field.shape === \"ring\";\n  const cx = (ix + 0.5) * C, cy = ring ? 0 : (iy + 0.5) * C, cz = (iz + 0.5) * C;\n  const dens = density(field, [cx, cy, cz]);\n  if (dens <= 0) return;\n  const h = hashCell(field.seed, oi, ix, iy, iz);\n  const rnd = rng(h);\n  const e = oct.perCell * dens;\n  const n = Math.floor(e) + (rnd() < e - Math.floor(e) ? 1 : 0);\n  for (let k = 0; k < n; k++) {\n    const x = (ix + rnd()) * C;\n    const y = ring ? (rnd() * 2 - 1) * field.halfThickness : (iy + rnd()) * C;\n    const z = (iz + rnd()) * C;\n    const r = oct.rMin * (oct.rMax / oct.rMin) ** (rnd() ** 2.2);\n    const q = [x, y, z];\n    if (field.shape === \"sphere\" ? fieldDistance(field, q) > 0 : density(field, q) <= 0.031) continue;\n    out.push({ x, y, z, r, seed: (h + Math.imul(k + 1, 0x9e3779b1)) >>> 0, oct: oi });\n  }\n}\n\n// Visit every cell of octave oi overlapping the field-local box [lo, hi].\nfunction forCells(field, oi, lo, hi, visit, maxCells = 200_000) {\n  const C = profileOf(field).octaves[oi].cell;\n  const ring = field.shape === \"ring\";\n  const annulus = field.shape !== \"sphere\";\n  const ext = annulus ? field.outer : field.radius;\n  const yExt = annulus ? field.halfThickness : field.radius;\n  const a0 = Math.floor(Math.max(lo[0], -ext) / C), a1 = Math.floor(Math.min(hi[0], ext) / C);\n  const c0 = Math.floor(Math.max(lo[2], -ext) / C), c1 = Math.floor(Math.min(hi[2], ext) / C);\n  let b0, b1;\n  if (ring) {\n    if (lo[1] > yExt || hi[1] < -yExt) return;\n    b0 = b1 = 0;\n  } else {\n    b0 = Math.floor(Math.max(lo[1], -yExt) / C);\n    b1 = Math.floor(Math.min(hi[1], yExt) / C);\n  }\n  if (a1 < a0 || b1 < b0 || c1 < c0) return;\n  if ((a1 - a0 + 1) * (b1 - b0 + 1) * (c1 - c0 + 1) > maxCells) return; // never stall a frame\n  for (let ix = a0; ix <= a1; ix++) for (let iy = b0; iy <= b1; iy++) for (let iz = c0; iz <= c1; iz++) visit(ix, iy, iz);\n}\n\n// All rocks of octave oi within `radius` km of field-local point q. Appends to and returns `out`.\nfunction rocksNear(field, oi, q, radius, out = []) {\n  const C = profileOf(field).octaves[oi].cell;\n  const rMax = profileOf(field).octaves[oi].rMax;\n  const pad = radius + rMax;\n  const tmp = [];\n  forCells(field, oi, [q[0] - pad, q[1] - pad, q[2] - pad], [q[0] + pad, q[1] + pad, q[2] + pad], (ix, iy, iz) => {\n    // Skip cells entirely outside the query sphere.\n    const nx = Math.max(ix * C, Math.min(q[0], (ix + 1) * C)) - q[0];\n    const nz = Math.max(iz * C, Math.min(q[2], (iz + 1) * C)) - q[2];\n    const ny = field.shape === \"ring\" ? 0 : Math.max(iy * C, Math.min(q[1], (iy + 1) * C)) - q[1];\n    if (nx * nx + ny * ny + nz * nz > pad * pad) return;\n    tmp.length = 0;\n    cellRocks(field, oi, ix, iy, iz, tmp);\n    for (const r of tmp) {\n      const dx = r.x - q[0], dy = r.y - q[1], dz = r.z - q[2];\n      if (dx * dx + dy * dy + dz * dz <= (radius + r.r) ** 2) out.push(r);\n    }\n  });\n  return out;\n}\n\n// Stable identity of a rock (its seed is a per-cell hash, unique in practice).\nconst rockKey = (field, rock) => `${field.id}:${rock.seed}`;\n\n// Earliest collision of a sphere of radius `pad` moving from p0 to p1 (field-local) with any\n// rock. Rocks whose rockKey is in `skip` (destroyed ones) are ignored.\n// Returns null or { t (0..1 along the segment), rock, normal (field-local, unit) }.\nfunction sweep(field, p0, p1, pad, skip = null) {\n  const d = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];\n  const dd = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];\n  let best = null;\n  const octs = profileOf(field).octaves;\n  const tmp = [];\n  for (let oi = 0; oi < octs.length; oi++) {\n    const g = octs[oi].rMax + pad;\n    const lo = [Math.min(p0[0], p1[0]) - g, Math.min(p0[1], p1[1]) - g, Math.min(p0[2], p1[2]) - g];\n    const hi = [Math.max(p0[0], p1[0]) + g, Math.max(p0[1], p1[1]) + g, Math.max(p0[2], p1[2]) + g];\n    forCells(field, oi, lo, hi, (ix, iy, iz) => {\n      tmp.length = 0;\n      cellRocks(field, oi, ix, iy, iz, tmp);\n      for (const rock of tmp) {\n        if (skip?.size && skip.has(rockKey(field, rock))) continue;\n        const R = rock.r + pad;\n        const m = [p0[0] - rock.x, p0[1] - rock.y, p0[2] - rock.z];\n        const c = m[0] * m[0] + m[1] * m[1] + m[2] * m[2] - R * R;\n        let t;\n        if (c <= 0) t = 0; // already touching\n        else {\n          if (dd === 0) continue;\n          const b = m[0] * d[0] + m[1] * d[1] + m[2] * d[2];\n          if (b >= 0) continue; // moving away\n          const disc = b * b - dd * c;\n          if (disc < 0) continue;\n          t = (-b - Math.sqrt(disc)) / dd;\n          if (t > 1) continue;\n        }\n        if (!best || t < best.t) {\n          const hit = [p0[0] + d[0] * t - rock.x, p0[1] + d[1] * t - rock.y, p0[2] + d[2] * t - rock.z];\n          const l = Math.hypot(...hit) || 1;\n          best = { t, rock, normal: [hit[0] / l, hit[1] / l, hit[2] / l] };\n        }\n      }\n    });\n  }\n  return best;\n}\n\nreturn { toFieldLocal, fromFieldLocal, dirFromFieldLocal, profileOf, fieldCap, maxRockRadius, fieldDistance, density, rocksNear, rockKey, sweep };\n})();\n// ---- render/rockworker.js\n__mods[\"render/rockworker.js\"] = (() => {\n// Module worker: asteroid queries off the main thread. A query walks ~10k grid cells (several\n// ms), and at field speed one is due every ~0.7 s; on the main thread that is a dropped frame.\nconst { FIELD_BY_ID } = __mods[\"data.js\"];\nconst { rocksNear } = __mods[\"asteroids.js\"];\n\nself.onmessage = ({ data: { id, fieldId, oi, q, radius, max } }) => {\n  const rocks = rocksNear(FIELD_BY_ID[fieldId], oi, q, radius);\n  if (rocks.length > max) {\n    // Over budget: keep the nearest.\n    const d2 = (r) => (r.x - q[0]) ** 2 + (r.y - q[1]) ** 2 + (r.z - q[2]) ** 2;\n    rocks.sort((a, b) => d2(a) - d2(b));\n    rocks.length = max;\n  }\n  const out = new Float64Array(rocks.length * 5);\n  rocks.forEach((r, i) => out.set([r.x, r.y, r.z, r.r, r.seed], i * 5));\n  self.postMessage({ id, rocks: out }, [out.buffer]);\n};\n\nreturn {  };\n})();\n", "terrainworker.js": "const __mods = Object.create(null);\n// ---- data.js\n__mods[\"data.js\"] = (() => {\n// The universe: real bodies at real distances, in 3D.\n//\n// World frame (Three.js convention, Y up): x = ecliptic X (towards the March equinox),\n// y = ecliptic north, z = -ecliptic Y. The ecliptic plane is the XZ plane.\n//\n// Precision: a float64 at 1.7e16 km (Kepler-452) has a ULP of ~4 km, so absolute coordinates\n// are useless for flying near a distant planet. Every body therefore lives in a *system*\n// (its host star) and stores `local`, its float64 offset from that star. Only star positions\n// (`abs`, relative to the Sun) are absolute. The ship does the same (sim.js).\n//\n// Solar System planets sit at their mean heliocentric longitude for GAME_EPOCH (circular,\n// static orbits, in the ecliptic). Stars are placed at their real distance along their real\n// right ascension and declination. Exoplanets sit on their real semi-major axis at a fixed\n// pseudo-random angle; transiting systems get an orbit plane edge-on to the Sun, as observed.\n// Moons orbit in their planet's equatorial plane (spin poles are IAU values).\n//\n// Units: km. Radii are approximate where only a mass or radius estimate exists. Asteroid\n// mean longitudes are approximate (good to tens of degrees); everything else is close.\n\nconst KM_PER_AU = 149_597_870.7;\nconst KM_PER_LY = 9_460_730_472_580.8;\nconst C_KM_S = 299_792.458;\nconst R_EARTH = 6371;\nconst R_JUPITER = 69_911;\nconst R_SUN = 696_340;\n\nconst GAME_EPOCH = Date.UTC(2026, 10, 27); // the day the game was born\nconst J2000 = Date.UTC(2000, 0, 1, 12);\nconst DAYS = (GAME_EPOCH - J2000) / 86_400_000;\nconst DEG = Math.PI / 180;\nconst OBLIQUITY = 23.4393 * DEG;\n\n// --- frames ---------------------------------------------------------------------\n\n// Ecliptic (x, y, z-north) -> world (x, y-up, z).\nconst eclToWorld = ([x, y, z]) => [x, z, -y];\n\n// Equatorial unit vector from right ascension / declination (radians) -> world.\nfunction equatorialToWorld(ra, dec) {\n  const x = Math.cos(dec) * Math.cos(ra);\n  const y = Math.cos(dec) * Math.sin(ra);\n  const z = Math.sin(dec);\n  return eclToWorld([x, y * Math.cos(OBLIQUITY) + z * Math.sin(OBLIQUITY), -y * Math.sin(OBLIQUITY) + z * Math.cos(OBLIQUITY)]);\n}\n\n// Deterministic hash of a string -> [0, 1).\nfunction hash01(name) {\n  let h = 2166136261;\n  for (const ch of name) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);\n  h ^= h >>> 13;\n  h = Math.imul(h, 0x5bd1e995);\n  h ^= h >>> 15;\n  return (h >>> 0) / 2 ** 32;\n}\n// v1 used this unmixed FNV variant for exoplanet/Moon angles; kept for save migration.\nfunction legacyHashAngle(name) {\n  let h = 2166136261;\n  for (const ch of name) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);\n  return ((h >>> 0) / 2 ** 32) * 2 * Math.PI;\n}\n\nconst cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];\nconst unit = (a) => {\n  const l = Math.hypot(...a);\n  return [a[0] / l, a[1] / l, a[2] / l];\n};\n// Two unit vectors spanning the plane with normal n.\nfunction planeBasis(n) {\n  const ref = Math.abs(n[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];\n  const u = unit(cross(ref, n));\n  return [u, cross(n, u)];\n}\nconst onCircle = (n, r, ang) => {\n  const [u, v] = planeBasis(n);\n  return [0, 1, 2].map((i) => r * (Math.cos(ang) * u[i] + Math.sin(ang) * v[i]));\n};\n\nconst ECLIPTIC_NORTH = [0, 1, 0];\nconst pole = (raDeg, decDeg) => equatorialToWorld(raDeg * DEG, decDeg * DEG);\n\n// --- catalogue ------------------------------------------------------------------\n//\n// look.kind is the renderer's surface model:\n//   earth terran ocean rocky cratered mars venus hazy volcanic lava icy gas hotgas ice star\n// look.atmo: [colour, density 0..1] or null.\n\nconst SOLAR_PLANETS = [\n  // name, type, a (AU), mean longitude J2000 (deg), rate (deg/day), radius, colour, kind, atmo, pole RA/Dec, rotation (h)\n  [\"Mercury\", \"planet\", 0.387, 252.25, 4.09233, 2440, \"#a8a29e\", \"cratered\", null, [281.01, 61.41], 1407.6],\n  [\"Venus\", \"planet\", 0.723, 181.98, 1.60213, 6052, \"#e7c58a\", \"venus\", [\"#f3d9a0\", 0.9], [272.76, 67.16], -5832.5],\n  [\"Earth\", \"planet\", 1.0, 100.46, 0.985609, 6371, \"#4f8fe0\", \"earth\", [\"#6fa8ff\", 0.6], [0, 90], 23.934],\n  [\"Mars\", \"planet\", 1.524, 355.43, 0.524033, 3390, \"#d0603a\", \"mars\", [\"#e8a27c\", 0.2], [317.68, 52.89], 24.623],\n  [\"Jupiter\", \"gas giant\", 5.203, 34.4, 0.083085, 69_911, \"#d9b38c\", \"gas\", [\"#e8d2b0\", 0.35], [268.06, 64.5], 9.925],\n  [\"Saturn\", \"gas giant\", 9.537, 49.94, 0.03346, 58_232, \"#e3cf9a\", \"gas\", [\"#efe0b8\", 0.35], [40.59, 83.54], 10.656],\n  [\"Uranus\", \"ice giant\", 19.19, 313.23, 0.011732, 25_362, \"#9fdcde\", \"ice\", [\"#b8f0f0\", 0.45], [257.31, -15.18], -17.24],\n  [\"Neptune\", \"ice giant\", 30.07, 304.88, 0.005981, 24_622, \"#4a6fe3\", \"ice\", [\"#6f95ff\", 0.5], [299.36, 43.46], 16.11],\n  [\"Pluto\", \"dwarf planet\", 39.48, 238.93, 0.003968, 1188, \"#c9b6a0\", \"icy\", null, [132.99, -6.16], -153.3],\n  // Main-belt dwarf planet and protoplanets (longitudes approximate)\n  [\"Ceres\", \"dwarf planet\", 2.767, 153.0, 0.214, 470, \"#8f8a84\", \"cratered\", null, [291.42, 66.76], 9.07],\n  [\"Vesta\", \"asteroid\", 2.362, 307.0, 0.2716, 263, \"#a59b8c\", \"cratered\", null, [309.03, 42.23], 5.342],\n  [\"Pallas\", \"asteroid\", 2.773, 215.0, 0.2135, 256, \"#9a958c\", \"cratered\", null, [33.0, -3.0], 7.81],\n];\n\nconst RINGS = {\n  Saturn: { inner: 74_500, outer: 136_800, color: \"#d9c9a3\", opacity: 0.9 },\n  Uranus: { inner: 41_837, outer: 51_149, color: \"#9aa7a8\", opacity: 0.25 },\n};\n\n// parent, name, orbit radius (km), radius (km), colour, kind, atmo, type\nconst MOONS = [\n  [\"Earth\", \"Moon\", 384_400, 1737, \"#c8c8c8\", \"cratered\", null, \"moon\"],\n  [\"Jupiter\", \"Io\", 421_700, 1822, \"#e8d36a\", \"volcanic\", null, \"moon\"],\n  [\"Jupiter\", \"Europa\", 671_034, 1561, \"#d9cbb0\", \"icy\", null, \"moon\"],\n  [\"Jupiter\", \"Ganymede\", 1_070_412, 2634, \"#9c9184\", \"cratered\", null, \"moon\"],\n  [\"Jupiter\", \"Callisto\", 1_882_709, 2410, \"#6f665c\", \"cratered\", null, \"moon\"],\n  [\"Saturn\", \"Enceladus\", 237_948, 252, \"#f2f4f6\", \"icy\", null, \"moon\"],\n  [\"Saturn\", \"Titan\", 1_221_870, 2575, \"#d99a45\", \"hazy\", [\"#e0a050\", 1.0], \"moon\"],\n  [\"Neptune\", \"Triton\", 354_759, 1353, \"#d8c4bd\", \"icy\", [\"#c0d0e0\", 0.1], \"moon\"],\n  [\"Pluto\", \"Charon\", 19_591, 606, \"#9a948e\", \"cratered\", null, \"moon\"],\n];\n\n// name, distance (ly), RA (h), Dec (deg), radius (R_sun), colour, T (K), L (L_sun), transiting, planets\n// planets: [name, a (AU), radius (R_earth), type, colour, kind, atmo]\nconst STARS = [\n  [\"Proxima Centauri\", 4.24, 14.495, -62.68, 0.154, \"#ff8a5c\", 3042, 0.0017, false, [\n    [\"Proxima d\", 0.029, 0.8, \"rocky planet\", \"#b9a58f\", \"rocky\", null],\n    [\"Proxima b\", 0.0485, 1.07, \"rocky planet\", \"#c98d6b\", \"terran\", [\"#c9a0ff\", 0.3]],\n  ]],\n  [\"Alpha Centauri\", 4.37, 14.66, -60.83, 1.22, \"#fff1c9\", 5790, 1.52, false, []],\n  [\"Barnard's Star\", 5.96, 17.963, 4.69, 0.187, \"#ff7a50\", 3134, 0.0035, false, [\n    [\"Barnard b\", 0.0188, 0.8, \"rocky planet\", \"#a58e7a\", \"cratered\", null],\n  ]],\n  [\"Sirius\", 8.6, 6.752, -16.72, 1.71, \"#cfe0ff\", 9940, 25.4, false, []],\n  [\"Epsilon Eridani\", 10.5, 3.549, -9.46, 0.735, \"#ffd29a\", 5084, 0.34, false, [\n    [\"Epsilon Eridani b\", 3.48, 11.2, \"gas giant\", \"#c7a27a\", \"gas\", [\"#d8b890\", 0.35]],\n  ]],\n  [\"Ross 128\", 11.0, 11.795, 0.8, 0.197, \"#ff7f55\", 3192, 0.0036, false, [\n    [\"Ross 128 b\", 0.0496, 1.1, \"rocky planet\", \"#b48a6c\", \"terran\", [\"#ffc0a0\", 0.3]],\n  ]],\n  [\"Tau Ceti\", 11.9, 1.734, -15.94, 0.793, \"#ffe6b0\", 5344, 0.52, false, [\n    [\"Tau Ceti e\", 0.538, 1.8, \"super-Earth\", \"#c4a37f\", \"venus\", [\"#f0d8a8\", 0.7]],\n    [\"Tau Ceti f\", 1.334, 1.8, \"super-Earth\", \"#8fa3b8\", \"icy\", [\"#c8dcf0\", 0.3]],\n  ]],\n  [\"Wolf 1061\", 14.0, 16.506, -12.66, 0.307, \"#ff8a5a\", 3342, 0.01, false, [\n    [\"Wolf 1061 c\", 0.089, 1.6, \"super-Earth\", \"#a9947c\", \"terran\", [\"#ffd0b0\", 0.35]],\n  ]],\n  [\"Gliese 581\", 20.5, 15.322, -7.72, 0.299, \"#ff8556\", 3480, 0.012, false, [\n    [\"Gliese 581 e\", 0.0285, 1.1, \"rocky planet\", \"#b3876a\", \"lava\", null],\n    [\"Gliese 581 c\", 0.0729, 1.6, \"super-Earth\", \"#a07c66\", \"venus\", [\"#e8b890\", 0.6]],\n  ]],\n  [\"TRAPPIST-1\", 40.7, 23.108, -5.04, 0.119, \"#ff6a45\", 2566, 0.00055, true, [\n    [\"TRAPPIST-1 b\", 0.01154, 1.12, \"rocky planet\", \"#b06b52\", \"lava\", null],\n    [\"TRAPPIST-1 c\", 0.0158, 1.1, \"rocky planet\", \"#b98a6e\", \"venus\", [\"#e0a080\", 0.5]],\n    [\"TRAPPIST-1 d\", 0.02227, 0.79, \"rocky planet\", \"#9aa6a0\", \"ocean\", [\"#a0c8ff\", 0.4]],\n    [\"TRAPPIST-1 e\", 0.02925, 0.92, \"rocky planet\", \"#6f9ab5\", \"terran\", [\"#9cc4ff\", 0.5]],\n    [\"TRAPPIST-1 f\", 0.03849, 1.05, \"rocky planet\", \"#7fa7c4\", \"ocean\", [\"#b0d0ff\", 0.4]],\n    [\"TRAPPIST-1 g\", 0.04683, 1.13, \"rocky planet\", \"#8fb0c9\", \"icy\", [\"#c8e0ff\", 0.3]],\n    [\"TRAPPIST-1 h\", 0.06189, 0.76, \"rocky planet\", \"#b7c3cc\", \"icy\", null],\n  ]],\n  [\"55 Cancri\", 41.0, 8.884, 28.33, 0.943, \"#ffdca0\", 5196, 0.58, true, [\n    [\"55 Cancri e\", 0.0154, 1.88, \"lava world\", \"#e0643a\", \"lava\", [\"#ff8040\", 0.3]],\n    [\"55 Cancri b\", 0.115, 9.0, \"gas giant\", \"#cfae86\", \"hotgas\", [\"#ffc890\", 0.4]],\n    [\"55 Cancri c\", 0.24, 7.0, \"gas giant\", \"#bfa588\", \"gas\", [\"#e0c8a0\", 0.35]],\n    [\"55 Cancri f\", 0.77, 6.5, \"gas giant\", \"#a9b59a\", \"gas\", [\"#c8d8b0\", 0.35]],\n    [\"55 Cancri d\", 5.76, 13.0, \"gas giant\", \"#c8b79c\", \"gas\", [\"#e0d0b8\", 0.35]],\n  ]],\n  [\"LHS 1140\", 48.8, 0.75, -15.27, 0.21, \"#ff7c52\", 3216, 0.0044, true, [\n    [\"LHS 1140 b\", 0.0936, 1.73, \"super-Earth\", \"#86a7bf\", \"ocean\", [\"#a8c8ff\", 0.5]],\n  ]],\n  [\"51 Pegasi\", 50.6, 22.958, 20.77, 1.15, \"#fff0c4\", 5768, 1.36, false, [\n    [\"51 Pegasi b\", 0.0527, 21.0, \"hot Jupiter\", \"#e39a5c\", \"hotgas\", [\"#ffb070\", 0.45]],\n  ]],\n  [\"TOI-700\", 101.4, 6.476, -65.58, 0.42, \"#ff9a66\", 3480, 0.023, true, [\n    [\"TOI-700 d\", 0.163, 1.07, \"rocky planet\", \"#7f9fae\", \"terran\", [\"#a0c0ff\", 0.45]],\n  ]],\n  [\"HD 209458\", 159, 22.063, 18.88, 1.2, \"#fff2cf\", 6065, 1.77, true, [\n    [\"HD 209458 b\", 0.047, 15.2, \"hot Jupiter\", \"#e08a54\", \"hotgas\", [\"#ffa060\", 0.5]],\n  ]],\n  [\"Kepler-186\", 579, 19.909, 43.95, 0.52, \"#ffa070\", 3755, 0.055, true, [\n    [\"Kepler-186 f\", 0.432, 1.17, \"rocky planet\", \"#8a9fb0\", \"terran\", [\"#b0c8ff\", 0.45]],\n  ]],\n  [\"Kepler-22\", 635, 19.281, 47.88, 0.98, \"#ffe2a8\", 5518, 0.79, true, [\n    [\"Kepler-22 b\", 0.849, 2.1, \"super-Earth\", \"#6fa0c2\", \"ocean\", [\"#90c0ff\", 0.55]],\n  ]],\n  [\"Kepler-452\", 1800, 19.738, 44.28, 1.11, \"#ffe8b4\", 5757, 1.2, true, [\n    [\"Kepler-452 b\", 1.046, 1.6, \"super-Earth\", \"#86aab8\", \"terran\", [\"#a0c8ff\", 0.55]],\n  ]],\n];\n\n// --- build ------------------------------------------------------------------------\n\nconst slug = (name) => name.toLowerCase().replace(/[^a-z0-9]+/g, \"-\");\n\nfunction buildBodies() {\n  const bodies = [];\n  const add = (b) => {\n    b.id = slug(b.name);\n    b.abs = b.sys === b.id ? b.abs : null; // filled below for non-stars\n    bodies.push(b);\n    return b;\n  };\n\n  const star = ({ name, abs, ly, radius, color, temperature, luminosity }) => {\n    const id = slug(name);\n    return add({\n      name, type: \"star\", system: name === \"Sun\" ? \"Solar System\" : name, sys: id, parent: null,\n      local: [0, 0, 0], abs, ly, radius, color, temperature, luminosity, orbit: 0,\n      pole: ECLIPTIC_NORTH, rotationHours: 600, look: { kind: \"star\", atmo: null },\n    });\n  };\n\n  const sun = star({ name: \"Sun\", abs: [0, 0, 0], ly: 0, radius: R_SUN, color: \"#ffd76a\", temperature: 5772, luminosity: 1 });\n  sun.legacy = [0, 0];\n  for (const [name, type, a, L0, rate, radius, color, kind, atmo, [pra, pdec], rot] of SOLAR_PLANETS) {\n    const L = (L0 + rate * DAYS) * DEG;\n    const r = a * KM_PER_AU;\n    const b = add({\n      name, type, system: \"Solar System\", sys: sun.id, parent: sun.id, orbit: r, radius, color,\n      local: eclToWorld([r * Math.cos(L), r * Math.sin(L), 0]),\n      pole: pole(pra, pdec), rotationHours: rot, look: { kind, atmo }, rings: RINGS[name] ?? null,\n    });\n    b.legacy = [r * Math.cos(L), r * Math.sin(L)];\n  }\n  const byName = (n) => bodies.find((b) => b.name === n);\n  for (const [parentName, name, orbit, radius, color, kind, atmo, type] of MOONS) {\n    const p = byName(parentName);\n    // The Moon orbits near the ecliptic; the others in their planet's equatorial plane.\n    const plane = name === \"Moon\" ? ECLIPTIC_NORTH : p.pole;\n    const off = onCircle(plane, orbit, hash01(name) * 2 * Math.PI);\n    add({\n      name, type, system: p.system, sys: p.sys, parent: p.id, orbit, radius, color,\n      local: [p.local[0] + off[0], p.local[1] + off[1], p.local[2] + off[2]],\n      pole: plane, rotationHours: 0, look: { kind, atmo },\n    });\n    if (name === \"Moon\") {\n      const ang = legacyHashAngle(\"Moon\");\n      bodies.at(-1).legacy = [p.legacy[0] + orbit * Math.cos(ang), p.legacy[1] + orbit * Math.sin(ang)];\n    }\n  }\n\n  for (const [name, ly, raH, decDeg, rSun, color, temperature, luminosity, transiting, planets] of STARS) {\n    const ra = (raH / 24) * 2 * Math.PI;\n    const dir = equatorialToWorld(ra, decDeg * DEG);\n    const d = ly * KM_PER_LY;\n    const s = star({ name, abs: dir.map((c) => c * d), ly, radius: rSun * R_SUN, color, temperature, luminosity });\n    s.legacy = [d * Math.cos(ra), d * Math.sin(ra)];\n    // Orbit plane: transiting systems are seen edge-on from the Sun, so the orbit normal is\n    // perpendicular to the line of sight; others get a pseudo-random tilt.\n    const h = hash01(name + \"/plane\");\n    let n;\n    if (transiting) {\n      const [u, v] = planeBasis(dir);\n      n = unit([0, 1, 2].map((i) => Math.cos(h * 2 * Math.PI) * u[i] + Math.sin(h * 2 * Math.PI) * v[i]));\n    } else {\n      const z = 2 * hash01(name + \"/z\") - 1;\n      const t = h * 2 * Math.PI;\n      n = [Math.sqrt(1 - z * z) * Math.cos(t), z, Math.sqrt(1 - z * z) * Math.sin(t)];\n    }\n    s.pole = n;\n    for (const [pname, a, rEarth, type, pcolor, kind, atmo] of planets) {\n      const r = a * KM_PER_AU;\n      const b = add({\n        name: pname, type, system: name, sys: s.id, parent: s.id, orbit: r, radius: rEarth * R_EARTH, color: pcolor,\n        local: onCircle(n, r, hash01(pname) * 2 * Math.PI), pole: n, rotationHours: 20 + hash01(pname + \"/rot\") * 40,\n        look: { kind, atmo }, rings: null,\n      });\n      const ang = legacyHashAngle(pname);\n      b.legacy = [s.legacy[0] + r * Math.cos(ang), s.legacy[1] + r * Math.sin(ang)];\n    }\n  }\n\n  const byId = Object.fromEntries(bodies.map((b) => [b.id, b]));\n  for (const b of bodies) {\n    const st = byId[b.sys];\n    b.abs = [st.abs[0] + b.local[0], st.abs[1] + b.local[1], st.abs[2] + b.local[2]];\n  }\n  return bodies;\n}\n\nconst BODIES = buildBodies();\nconst BODY_BY_ID = Object.fromEntries(BODIES.map((b) => [b.id, b]));\nconst STAR_LIST = BODIES.filter((b) => b.type === \"star\");\n\n// --- asteroid fields ---------------------------------------------------------------\n//\n// Real belts are almost empty (mean spacing in the main belt is ~1e6 km), so there is\n// nothing to dodge. Gameplay fields are dense *clusters* placed inside the real belts, plus\n// Saturn's rings. Each field has a frame (centre in system-local km, orthonormal basis) and\n// a rock profile; rocks themselves are generated on demand by asteroids.js.\n//\n// Inside a field the drive is limited to `cap` km/s (rocks must stay visible long enough to\n// dodge), and the boundary counts as a surface for the well limit, so you slow on approach.\n\nconst FIELD_PROFILES = {\n  // Clusters: km-sized rocks you can see and dodge at ~100 km/s, plus sparse giants.\n  cluster: {\n    cap: 120,\n    octaves: [\n      { cell: 40, perCell: 2.1, rMin: 0.25, rMax: 4, view: 340 },\n      { cell: 1500, perCell: 0.5, rMin: 8, rMax: 45, view: 9000 },\n    ],\n  },\n  // Whole belts (main, Kuiper): sparse big rocks everywhere in the belt, so slowing down\n  // anywhere in it shows asteroids. No drive limit; above sweepMaxSpeed rocks are passed in\n  // a blur and don't collide (the clusters are where dodging happens).\n  belt: {\n    cap: Infinity,\n    sweepMaxSpeed: 3000,\n    octaves: [{ cell: 900, perCell: 0.5, rMin: 1.5, rMax: 30, view: 7000 }],\n  },\n  // Saturn's rings: dense boulders in a thin sheet. Slow, tight flying.\n  ring: {\n    cap: 12,\n    octaves: [\n      { cell: 2.5, perCell: 1.5, rMin: 0.01, rMax: 0.25, view: 45 },\n      { cell: 30, perCell: 0.8, rMin: 0.3, rMax: 1.6, view: 400 },\n    ],\n  },\n};\n\nfunction buildFields() {\n  const fields = [];\n  const IDENT = [[1, 0, 0], [0, 1, 0], [0, 0, 1]]; // basis rows: x, y, z axes in system frame\n  const cluster = (id, name, sys, center, radius) =>\n    fields.push({ id, name, sys, shape: \"sphere\", profile: \"cluster\", center, radius, basis: IDENT, seed: Math.floor(hash01(id) * 2 ** 31) });\n  const sunPlanet = (n) => BODY_BY_ID[n];\n\n  // Debris clouds trail the big asteroids along their orbits (offset, so the body itself\n  // stays reachable without crossing the field), plus scattered belt clusters.\n  const trailing = (id, km) => {\n    const p = sunPlanet(id).local;\n    const t = unit([-p[2], 0, p[0]]); // opposite to the prograde direction\n    return [p[0] + t[0] * km, p[1], p[2] + t[2] * km];\n  };\n  cluster(\"ceres-field\", \"Ceres debris field\", \"sun\", trailing(\"ceres\", 40_000), 14_000);\n  cluster(\"vesta-field\", \"Vesta debris field\", \"sun\", trailing(\"vesta\", 30_000), 10_000);\n  cluster(\"pallas-field\", \"Pallas debris field\", \"sun\", trailing(\"pallas\", 30_000), 9_000);\n  for (let i = 0; i < 100; i++) {\n    const h = (k) => hash01(`belt/${i}/${k}`);\n    const r = (2.15 + h(\"r\") * 1.1) * KM_PER_AU;\n    const L = h(\"L\") * 2 * Math.PI;\n    const z = (h(\"z\") - 0.5) * 0.12 * r;\n    cluster(`belt-${i}`, `Belt cluster ${String(i + 1).padStart(2, \"0\")}`, \"sun\", eclToWorld([r * Math.cos(L), r * Math.sin(L), z]), 4000 + h(\"R\") * 8000);\n  }\n  // Jupiter trojans, \u00b160\u00b0 from Jupiter along its orbit.\n  const jup = sunPlanet(\"jupiter\").local;\n  const jupL = Math.atan2(-jup[2], jup[0]);\n  const jupR = Math.hypot(jup[0], jup[2]);\n  for (const [tag, off] of [[\"L4\", 60], [\"L5\", -60]]) {\n    const L = jupL + off * DEG;\n    cluster(`trojans-${tag}`, `Jupiter trojans (${tag})`, \"sun\", eclToWorld([jupR * Math.cos(L), jupR * Math.sin(L), 0]), 15_000);\n  }\n  // Kuiper belt: around Pluto and Charon, plus scattered clusters.\n  cluster(\"pluto-field\", \"Pluto debris field\", \"sun\", trailing(\"pluto\", 40_000), 12_000);\n  for (let i = 0; i < 20; i++) {\n    const h = (k) => hash01(`kuiper/${i}/${k}`);\n    const r = (32 + h(\"r\") * 16) * KM_PER_AU;\n    const L = h(\"L\") * 2 * Math.PI;\n    cluster(`kuiper-${i}`, `Kuiper cluster ${i + 1}`, \"sun\", eclToWorld([r * Math.cos(L), r * Math.sin(L), (h(\"z\") - 0.5) * 0.2 * r]), 8000 + h(\"R\") * 12_000);\n  }\n  // Exo debris belts: Epsilon Eridani (~3 AU) and Tau Ceti (~10 AU), in each system's plane.\n  for (const [starId, au, n] of [[\"epsilon-eridani\", 3, 10], [\"tau-ceti\", 10, 8]]) {\n    const st = BODY_BY_ID[starId];\n    for (let i = 0; i < n; i++) {\n      const h = (k) => hash01(`${starId}/${i}/${k}`);\n      cluster(`${starId}-belt-${i}`, `${st.name} belt cluster ${i + 1}`, starId, onCircle(st.pole, au * KM_PER_AU * (0.9 + 0.2 * h(\"r\")), h(\"L\") * 2 * Math.PI), 5000 + h(\"R\") * 7000);\n    }\n  }\n  // Saturn's rings: field frame y axis = Saturn's pole.\n  const sat = sunPlanet(\"saturn\");\n  const y = sat.pole;\n  const x = planeBasis(y)[0];\n  const z = cross(x, y); // right-handed: x \u00d7 y = z\n  fields.push({\n    id: \"saturn-rings\", name: \"Saturn's rings\", sys: \"sun\", shape: \"ring\", profile: \"ring\",\n    center: sat.local, inner: RINGS.Saturn.inner, outer: RINGS.Saturn.outer, halfThickness: 0.8,\n    // Real gaps (km from Saturn's centre): Colombo/Maxwell are tiny; Cassini division is not.\n    gaps: [[117_580, 122_170], [133_400, 133_750]],\n    basis: [x, y, z], seed: Math.floor(hash01(\"saturn-rings\") * 2 ** 31),\n  });\n  // Ambient belts around the Sun (ecliptic plane; the frame's y axis is ecliptic north).\n  const IDENT_B = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];\n  for (const [id, name, inner, outer, half] of [\n    [\"main-belt\", \"Main asteroid belt\", 2.1, 3.3, 0.12],\n    [\"kuiper-belt\", \"Kuiper belt\", 30, 50, 4],\n  ]) {\n    fields.push({\n      id, name, sys: \"sun\", shape: \"belt\", profile: \"belt\", center: [0, 0, 0],\n      inner: inner * KM_PER_AU, outer: outer * KM_PER_AU, halfThickness: half * KM_PER_AU,\n      basis: IDENT_B, seed: Math.floor(hash01(id) * 2 ** 31),\n    });\n  }\n  return fields;\n}\n\nconst FIELDS = buildFields();\nconst FIELD_BY_ID = Object.fromEntries(FIELDS.map((f) => [f.id, f]));\n\nreturn { KM_PER_AU, KM_PER_LY, C_KM_S, R_EARTH, R_JUPITER, R_SUN, eclToWorld, equatorialToWorld, hash01, BODIES, BODY_BY_ID, STAR_LIST, FIELD_PROFILES, FIELDS, FIELD_BY_ID };\n})();\n// ---- terrain.js\n__mods[\"terrain.js\"] = (() => {\n// Terrain of the landable (airless) bodies: one deterministic height + albedo function shared by\n// the simulation (touchdown, ground collision) and the renderer (every terrain tile is built\n// from it in a worker), so the crater you saw from orbit is the one you land in. Pure, no DOM.\n//\n// Coordinates: a body's terrain frame has +y on its spin pole (axes from bodyFrame). Heights\n// are km above the body's mean radius. `minWave` (km) is the shortest feature wavelength to\n// include: coarse terrain tiles pass a large one and skip fine octaves; the sim passes FINEST.\n//\n// Landable bodies don't rotate in the game (their spin is frozen at the epoch), so a landed\n// ship and the baked terrain lighting stay put.\n\nconst { BODY_BY_ID, BODIES, hash01 } = __mods[\"data.js\"];\n\nconst FINEST = 0.004; // km: ~4 m features, below the terrain mesh's finest vertex spacing\n\n// Surface gravity (m/s^2). Solar System values are real; exoplanets assume Earth density.\nconst GRAVITY = {\n  moon: 1.62, mercury: 3.7, ceres: 0.28, vesta: 0.25, pallas: 0.21, io: 1.8, europa: 1.31,\n  ganymede: 1.43, callisto: 1.24, enceladus: 0.113, charon: 0.29, pluto: 0.62, triton: 0.78,\n};\nconst gravityOf = (b) => GRAVITY[b.id] ?? 9.81 * (b.radius / 6371);\n\n// Airless (or nearly) solid bodies. Atmospheric worlds come later (sky and haze rendering).\nconst SOLID = new Set([\"cratered\", \"icy\", \"rocky\", \"volcanic\", \"lava\"]);\nfunction landable(b) {\n  return b.type !== \"star\" && SOLID.has(b.look.kind) && (!b.look.atmo || b.look.atmo[1] <= 0.15);\n}\nconst LANDABLE = BODIES.filter(landable);\n\n// Relief amplitude (km): small bodies are relatively lumpier.\nconst reliefOf = (b) => (b.radius < 600 ? 0.025 * b.radius : Math.max(3, 0.003 * b.radius));\n\n// --- frame ---------------------------------------------------------------------------\n\nconst frames = new Map();\n// Rows: the body's x, y (pole), z axes in the system (world) frame. Right-handed.\nfunction bodyFrame(b) {\n  let f = frames.get(b.id);\n  if (!f) {\n    const y = b.pole;\n    const ref = Math.abs(y[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];\n    const cx = [ref[1] * y[2] - ref[2] * y[1], ref[2] * y[0] - ref[0] * y[2], ref[0] * y[1] - ref[1] * y[0]];\n    const l = Math.hypot(...cx);\n    const x = cx.map((c) => c / l);\n    const z = [x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2], x[0] * y[1] - x[1] * y[0]];\n    f = [x, y, z];\n    frames.set(b.id, f);\n  }\n  return f;\n}\n// World-frame vector -> terrain frame, and back.\nfunction toBodyFrame(b, v) {\n  const [x, y, z] = bodyFrame(b);\n  return [v[0] * x[0] + v[1] * x[1] + v[2] * x[2], v[0] * y[0] + v[1] * y[1] + v[2] * y[2], v[0] * z[0] + v[1] * z[1] + v[2] * z[2]];\n}\nfunction fromBodyFrame(b, v) {\n  const [x, y, z] = bodyFrame(b);\n  return [0, 1, 2].map((i) => v[0] * x[i] + v[1] * y[i] + v[2] * z[i]);\n}\n\n// --- noise ---------------------------------------------------------------------------\n\nfunction mix32(h) {\n  h ^= h >>> 16;\n  h = Math.imul(h, 0x7feb352d);\n  h ^= h >>> 15;\n  h = Math.imul(h, 0x846ca68b);\n  h ^= h >>> 16;\n  return h >>> 0;\n}\nfunction hash3(seed, x, y, z) {\n  return mix32(seed ^ mix32(Math.imul(x | 0, 0x8da6b343) ^ Math.imul(y | 0, 0xd8163841) ^ Math.imul(z | 0, 0xcb1ab31f)));\n}\n// 12 edge gradients of a cube.\nconst G = [[1, 1, 0], [-1, 1, 0], [1, -1, 0], [-1, -1, 0], [1, 0, 1], [-1, 0, 1], [1, 0, -1], [-1, 0, -1], [0, 1, 1], [0, -1, 1], [0, 1, -1], [0, -1, -1]];\nconst fade = (t) => t * t * t * (t * (t * 6 - 15) + 10);\n\n// 3D gradient noise, roughly in [-1, 1].\nfunction gnoise(seed, x, y, z) {\n  const xi = Math.floor(x), yi = Math.floor(y), zi = Math.floor(z);\n  const xf = x - xi, yf = y - yi, zf = z - zi;\n  const u = fade(xf), v = fade(yf), w = fade(zf);\n  let r = 0;\n  for (let c = 0; c < 8; c++) {\n    const dx = c & 1, dy = (c >> 1) & 1, dz = c >> 2;\n    const g = G[hash3(seed, xi + dx, yi + dy, zi + dz) % 12];\n    const d = g[0] * (xf - dx) + g[1] * (yf - dy) + g[2] * (zf - dz);\n    r += d * (dx ? u : 1 - u) * (dy ? v : 1 - v) * (dz ? w : 1 - w);\n  }\n  return r;\n}\n\n// --- surface -------------------------------------------------------------------------\n\nconst seeds = new Map();\nconst seedOf = (b) => {\n  let s = seeds.get(b.id);\n  if (s === undefined) seeds.set(b.id, (s = Math.floor(hash01(b.id + \"/terrain\") * 2 ** 31)));\n  return s;\n};\n\n// Crater shape at normalised distance x (= distance / radius), for depth D.\nfunction craterProfile(x, D, peak) {\n  const rim = 0.18 * D;\n  if (x < 1) {\n    // Bowl with a flattened floor for big craters (peak > 0), raised towards the rim.\n    const floor = peak > 0 ? Math.min(1, Math.max(0, (x - 0.35) / 0.65)) : x;\n    let h = -D * (1 - floor * floor) + rim * x ** 6;\n    if (peak > 0) h += peak * D * Math.exp(-((x / 0.14) ** 2));\n    return h;\n  }\n  // Ejecta blanket: falls from the rim height to exactly 0 at x = 2. It must be continuous\n  // and end by x = 2: the crater search only covers cells within ~2.1 radii (see surface()).\n  if (x >= 2) return 0;\n  const t = x - 1;\n  return rim * (1 - t * t * (3 - 2 * t)) * (1 - 0.5 * t);\n}\n\n// Height (km above mean radius) and albedo (0..~1.3, 1 = the body's average) at unit direction\n// d in the body's terrain frame. Writes into `out` ({ h, albedo }) and returns it.\nfunction surface(b, d, minWave = FINEST, out = { h: 0, albedo: 1 }) {\n  const R = b.radius;\n  const A = reliefOf(b);\n  const seed = seedOf(b);\n  const px = d[0] * R, py = d[1] * R, pz = d[2] * R;\n\n  // Basins and highlands: smooth large-scale relief.\n  let h = 0;\n  let wave = R * 0.9;\n  let amp = A * 0.55;\n  for (let o = 0; o < 4 && wave >= minWave; o++, wave *= 0.5, amp *= 0.5) {\n    h += amp * gnoise(seed + o, px / wave, py / wave, pz / wave);\n  }\n\n  // Maria: dark, smooth, low plains (lava-flooded basins) on cratered rocky bodies.\n  let mare = 0;\n  if (b.look.kind === \"cratered\" && R > 1000) {\n    const m = gnoise(seed + 50, px / (R * 0.7), py / (R * 0.7), pz / (R * 0.7)) + 0.5 * gnoise(seed + 51, px / (R * 0.3), py / (R * 0.3), pz / (R * 0.3));\n    mare = Math.min(1, Math.max(0, (m - 0.12) / 0.2));\n    h -= mare * A * 0.35;\n  }\n  const icy = b.look.kind === \"icy\";\n\n  // Craters: one level per halving of radius, from R/7 down to ~20 m. Each level is a 3D\n  // lattice of cells of size 3r; a cell may hold one crater, projected onto the sphere. Only\n  // the 2x2x2 nearest cells can reach p: any other cell's centre region is >= 0.7 cell = 2.1 rMax\n  // away, and a crater's influence (rim + ejecta) ends at 2 r <= 2 rMax.\n  let albedo = 1 - 0.38 * mare;\n  let rMax = R / 7;\n  const levels = Math.ceil(Math.log2(rMax / 0.02));\n  for (let k = 0; k < levels; k++, rMax *= 0.5) {\n    if (rMax * 0.6 < minWave) break;\n    const cell = rMax * 3;\n    // Fewer big craters on icy surfaces (resurfaced) and in maria (flooded after the big impacts).\n    // Only cells whose centre lies near the surface shell show; densities account for that.\n    const density = Math.min(1, (icy ? 0.3 : rMax > 10 ? 0.5 : 0.32) * 1.7) * (1 - mare * (rMax > 2 ? 0.75 : 0.2));\n    const gx = px / cell - 0.5, gy = py / cell - 0.5, gz = pz / cell - 0.5;\n    const bx = Math.floor(gx), by = Math.floor(gy), bz = Math.floor(gz);\n    for (let c = 0; c < 8; c++) {\n      const ix = bx + (c & 1), iy = by + ((c >> 1) & 1), iz = bz + (c >> 2);\n      let s = hash3(seed + 1000 + k, ix, iy, iz);\n      const rnd = () => (s = mix32(s + 0x9e3779b9)) / 4294967296;\n      if (rnd() > density) continue;\n      // Crater centre: a random point in the cell, NOT projected onto the sphere (projection\n      // would pull in craters from cells stacked radially outside the 2x2x2 search and make\n      // cliffs). A centre off the surface just makes a smaller, shallower crater.\n      const cx = (ix + 0.2 + 0.6 * rnd()) * cell, cy = (iy + 0.2 + 0.6 * rnd()) * cell, cz = (iz + 0.2 + 0.6 * rnd()) * cell;\n      const r = rMax * (0.55 + 0.45 * rnd());\n      const dist = Math.hypot(px - cx, py - cy, pz - cz);\n      if (dist >= r * 2) continue;\n      const fresh = rnd() ** 2; // most craters are old and degraded\n      // Small craters erode quickly (micrometeorite gardening): most are shallow dimples.\n      const erosion = r < 1.5 ? 0.3 + 0.7 * fresh * fresh : 0.35 + 0.65 * fresh;\n      const depth = Math.min(A * 0.9, r < 8 ? 0.3 * r : 0.3 * r * (8 / r) ** 0.6) * erosion * (icy ? 0.6 : 1);\n      const x = dist / r;\n      h += craterProfile(x, depth, r > 12 ? 0.25 : 0);\n      // Fresh craters: bright ejecta.\n      if (fresh > 0.7 && x < 2.5) albedo += (fresh - 0.7) * 1.2 * (x < 1 ? 0.6 : (2.5 - x) / 1.5);\n    }\n  }\n\n  // Roughness down to minWave: hills, ridges, then rubble.\n  wave = R * 0.9 / 16;\n  amp = A * 0.05;\n  for (let o = 0; wave >= minWave && o < 22; o++, wave *= 0.5) {\n    const n = gnoise(seed + 100 + o, px / wave, py / wave, pz / wave);\n    h += amp * (icy && o < 6 ? 1 - 2 * Math.abs(n) : n) * (1 - 0.6 * mare);\n    amp *= 0.47;\n  }\n  // Albedo mottling.\n  albedo *= 0.88 + 0.12 * gnoise(seed + 200, px / (R * 0.05), py / (R * 0.05), pz / (R * 0.05)) + 0.06 * gnoise(seed + 201, px / 3, py / 3, pz / 3);\n\n  out.h = h;\n  out.albedo = Math.max(0.2, albedo);\n  return out;\n}\n\nconst heightAt = (b, d, minWave = FINEST) => surface(b, d, minWave).h;\n\n// Ground below a point: { body, dir (terrain frame, unit), h (km), alt (km above ground),\n// up (world unit vector), normal (world unit vector), slope (rad) }. `rel` is the world-frame\n// vector from the body's centre to the point.\nfunction groundBelow(b, rel) {\n  const r = Math.hypot(rel[0], rel[1], rel[2]);\n  const up = [rel[0] / r, rel[1] / r, rel[2] / r];\n  const d = toBodyFrame(b, up);\n  const h = heightAt(b, d);\n  // Surface normal from two nearby samples (~10 m away).\n  const e = 0.01 / b.radius;\n  const t1 = Math.abs(d[1]) < 0.9 ? [d[2], 0, -d[0]] : [0, -d[2], d[1]];\n  const l1 = Math.hypot(...t1);\n  const u = t1.map((c) => c / l1);\n  const v = [d[1] * u[2] - d[2] * u[1], d[2] * u[0] - d[0] * u[2], d[0] * u[1] - d[1] * u[0]];\n  const at = (a, c) => {\n    const q = [d[0] + a * u[0] + c * v[0], d[1] + a * u[1] + c * v[1], d[2] + a * u[2] + c * v[2]];\n    const l = Math.hypot(...q);\n    return heightAt(b, [q[0] / l, q[1] / l, q[2] / l]);\n  };\n  const dhu = (at(e, 0) - h) / 0.01, dhv = (at(0, e) - h) / 0.01;\n  const nb = [d[0] - dhu * u[0] - dhv * v[0], d[1] - dhu * u[1] - dhv * v[1], d[2] - dhu * u[2] - dhv * v[2]];\n  const nl = Math.hypot(...nb);\n  const normal = fromBodyFrame(b, nb.map((c) => c / nl));\n  return { body: b, dir: d, h, alt: r - (b.radius + h), up, normal, slope: Math.acos(Math.min(1, (nb[0] * d[0] + nb[1] * d[1] + nb[2] * d[2]) / nl)) };\n}\n\nconst landableById = (id) => (BODY_BY_ID[id] && landable(BODY_BY_ID[id]) ? BODY_BY_ID[id] : null);\n\nreturn { FINEST, gravityOf, landable, LANDABLE, reliefOf, bodyFrame, toBodyFrame, fromBodyFrame, gnoise, surface, heightAt, groundBelow, landableById };\n})();\n// ---- render/cubesphere.js\n__mods[\"render/cubesphere.js\"] = (() => {\n// Cube-sphere addressing shared by the terrain view (main thread) and terrain worker.\n// A tile is (face, level, i, j): face 0..5, 2^level tiles per face edge. Cube coordinates a, b\n// run -1..1 across a face; the equal-angle mapping tan(a * pi/4) keeps tiles near-square.\n// Face axes satisfy u x v = n (outward), so (a, b) increasing is counter-clockwise from outside.\n\nconst FACES = [\n  { n: [1, 0, 0], u: [0, 0, -1], v: [0, 1, 0] },\n  { n: [-1, 0, 0], u: [0, 0, 1], v: [0, 1, 0] },\n  { n: [0, 1, 0], u: [1, 0, 0], v: [0, 0, -1] },\n  { n: [0, -1, 0], u: [1, 0, 0], v: [0, 0, 1] },\n  { n: [0, 0, 1], u: [1, 0, 0], v: [0, 1, 0] },\n  { n: [0, 0, -1], u: [-1, 0, 0], v: [0, 1, 0] },\n];\n\nconst TILE_QUADS = 32; // quads per tile edge (33 x 33 vertices)\nconst NOISE_PERIOD = 1.024; // km: the fragment detail noise repeats at this period (see shaders/landscape.js)\n\nconst QUARTER_PI = Math.PI / 4;\n\n// Unit direction (terrain frame) for cube coordinates (a, b) on `face`. a, b may exceed [-1, 1]\n// slightly: the continuation onto the neighbouring face is what border normals need.\nfunction cubeDir(face, a, b, out) {\n  const F = FACES[face];\n  const sa = Math.tan(a * QUARTER_PI), sb = Math.tan(b * QUARTER_PI);\n  const x = F.n[0] + sa * F.u[0] + sb * F.v[0];\n  const y = F.n[1] + sa * F.u[1] + sb * F.v[1];\n  const z = F.n[2] + sa * F.u[2] + sb * F.v[2];\n  const l = 1 / Math.hypot(x, y, z);\n  out[0] = x * l; out[1] = y * l; out[2] = z * l;\n  return out;\n}\n\n// Edge length (km, at the face centre) of a tile of this level on a body of radius R.\nconst tileEdge = (R, level) => (R * Math.PI) / 2 / 2 ** level;\n\nreturn { FACES, TILE_QUADS, NOISE_PERIOD, cubeDir, tileEdge };\n})();\n// ---- render/terrainworker.js\n__mods[\"render/terrainworker.js\"] = (() => {\n// Module worker: builds one terrain tile. Heights and albedo come from terrain.js surface(), the\n// same function the simulation collides with, evaluated in float64; positions leave as Float32\n// relative to the tile centre. Also bakes soft cast shadows (the body does not rotate, so the\n// sun direction in its terrain frame is constant) and vertex normals from neighbouring heights.\nconst { BODY_BY_ID } = __mods[\"data.js\"];\nconst { FINEST, reliefOf, surface, toBodyFrame } = __mods[\"terrain.js\"];\nconst { cubeDir, NOISE_PERIOD, TILE_QUADS: N, tileEdge } = __mods[\"render/cubesphere.js\"];\n\nconst NV = N + 1; // vertices per edge\nconst G = N + 3; // samples per edge including a 1-vertex border ring (indices -1 .. N+1)\nconst NCORE = NV * NV;\nconst NSKIRT = NV * 4;\nconst VERTS = NCORE + NSKIRT;\n\nconst sunCache = new Map();\nfunction sunOf(b) {\n  let s = sunCache.get(b.id);\n  if (!s) {\n    const l = Math.hypot(...b.local);\n    s = toBodyFrame(b, [-b.local[0] / l, -b.local[1] / l, -b.local[2] / l]);\n    sunCache.set(b.id, s);\n  }\n  return s;\n}\n\nconst dirs = new Float64Array(G * G * 3);\nconst hts = new Float64Array(G * G);\nconst alb = new Float32Array(G * G);\nconst pos = new Float64Array(G * G * 3);\nconst tmp = [0, 0, 0];\nconst out = { h: 0, albedo: 1 };\nconst dq = [0, 0, 0];\n\n// Soft shadow factor (0 = in shadow, 1 = lit) at a surface point: march towards the sun in\n// exponentially growing steps and compare the ray height with the terrain below it, sampled\n// with a coarse minWave that grows with distance. The penumbra widens with distance.\nconst STEPS = 11;\nfunction shadowAt(b, S, dx, dy, dz, h, spacing, hmax, minWave) {\n  const R = b.radius;\n  const cosz = dx * S[0] + dy * S[1] + dz * S[2];\n  if (cosz < -0.12) return 0;\n  const t0 = Math.max(spacing * 1.2, 0.01);\n  const sinE = Math.max(cosz, 0.012);\n  const tmax = Math.min(160, Math.max(t0 * 2, (hmax - h) / sinE + 0.5));\n  const ratio = Math.pow(tmax / t0, 1 / (STEPS - 1));\n  const px = dx * (R + h), py = dy * (R + h), pz = dz * (R + h);\n  let shade = 1;\n  let t = t0;\n  for (let k = 0; k < STEPS; k++, t *= ratio) {\n    const qx = px + S[0] * t, qy = py + S[1] * t, qz = pz + S[2] * t;\n    const ql = Math.hypot(qx, qy, qz);\n    const rayH = ql - R;\n    if (rayH > hmax + 0.2) break;\n    dq[0] = qx / ql; dq[1] = qy / ql; dq[2] = qz / ql;\n    const sh = surface(b, dq, Math.max(minWave, t * 0.1), out).h; // never finer than the tile itself shows\n    const open = (rayH - sh) / (0.06 * t + 0.004);\n    const s = open <= 0 ? 0 : open >= 1 ? 1 : open * open * (3 - 2 * open);\n    if (s < shade) shade = s;\n    if (shade < 0.02) return 0;\n  }\n  return shade;\n}\n\nfunction build({ bodyId, face, level, i, j }) {\n  const b = BODY_BY_ID[bodyId];\n  const R = b.radius;\n  const T = 2 ** level;\n  const edge = tileEdge(R, level);\n  const spacing = edge / N;\n  const minWave = Math.max(FINEST, spacing * 1.4);\n  const da = 2 / T / N;\n  const a0 = -1 + (2 * i) / T, b0 = -1 + (2 * j) / T;\n\n  // Tile centre on the mean sphere.\n  cubeDir(face, a0 + (N / 2) * da, b0 + (N / 2) * da, tmp);\n  const cx = tmp[0] * R, cyc = tmp[1] * R, cz = tmp[2] * R;\n\n  // Heights, albedo, positions over the bordered grid.\n  let hmin = Infinity, hmax = -Infinity;\n  for (let gy = 0; gy < G; gy++) {\n    for (let gx = 0; gx < G; gx++) {\n      const k = gy * G + gx;\n      cubeDir(face, a0 + (gx - 1) * da, b0 + (gy - 1) * da, tmp);\n      dirs[k * 3] = tmp[0]; dirs[k * 3 + 1] = tmp[1]; dirs[k * 3 + 2] = tmp[2];\n      surface(b, tmp, minWave, out);\n      hts[k] = out.h;\n      alb[k] = out.albedo;\n      const r = R + out.h;\n      pos[k * 3] = tmp[0] * r - cx; pos[k * 3 + 1] = tmp[1] * r - cyc; pos[k * 3 + 2] = tmp[2] * r - cz;\n      if (gx >= 1 && gx <= N + 1 && gy >= 1 && gy <= N + 1) {\n        if (out.h < hmin) hmin = out.h;\n        if (out.h > hmax) hmax = out.h;\n      }\n    }\n  }\n\n  // Shadow grid: every `step` vertices, bilinear to the rest.\n  const step = 4; // 9 x 9 shadow samples per tile: the march is the expensive part, and soft shadows need no more\n  const SG = N / step + 1;\n  const shadow = new Float32Array(SG * SG);\n  const S = sunOf(b);\n  const hcap = reliefOf(b) * 1.4;\n  for (let sy = 0; sy < SG; sy++) {\n    for (let sx = 0; sx < SG; sx++) {\n      const k = (sy * step + 1) * G + (sx * step + 1);\n      shadow[sy * SG + sx] = shadowAt(b, S, dirs[k * 3], dirs[k * 3 + 1], dirs[k * 3 + 2], hts[k], spacing, hcap, minWave);\n    }\n  }\n\n  // Coarse (parent-level) shape for geomorphing. Even vertices coincide with the parent's vertices: sample\n  // them with the parent's minWave. Odd vertices are the average of the parent's vertices they lie\n  // between, so a fully morphed tile is exactly what the parent draws. Grid indices -2 .. N+2, step 2.\n  const CG = N / 2 + 3; // 19\n  const parentWave = level > 0 ? Math.max(FINEST, minWave * 2) : minWave;\n  const cpos = new Float64Array(CG * CG * 3);\n  for (let cy = 0; cy < CG; cy++) {\n    for (let cx2 = 0; cx2 < CG; cx2++) {\n      const k = cy * CG + cx2;\n      cubeDir(face, a0 + (cx2 * 2 - 2) * da, b0 + (cy * 2 - 2) * da, tmp);\n      const r = R + surface(b, tmp, parentWave, out).h;\n      cpos[k * 3] = tmp[0] * r - cx; cpos[k * 3 + 1] = tmp[1] * r - cyc; cpos[k * 3 + 2] = tmp[2] * r - cz;\n    }\n  }\n  const cnrm = new Float64Array(CG * CG * 3);\n  for (let cy = 1; cy < CG - 1; cy++) {\n    for (let cx2 = 1; cx2 < CG - 1; cx2++) {\n      const k = cy * CG + cx2;\n      const ex = cpos[(k + 1) * 3] - cpos[(k - 1) * 3], ey = cpos[(k + 1) * 3 + 1] - cpos[(k - 1) * 3 + 1], ez = cpos[(k + 1) * 3 + 2] - cpos[(k - 1) * 3 + 2];\n      const fx = cpos[(k + CG) * 3] - cpos[(k - CG) * 3], fy = cpos[(k + CG) * 3 + 1] - cpos[(k - CG) * 3 + 1], fz = cpos[(k + CG) * 3 + 2] - cpos[(k - CG) * 3 + 2];\n      let nx = ey * fz - ez * fy, ny = ez * fx - ex * fz, nz = ex * fy - ey * fx;\n      const nl = Math.hypot(nx, ny, nz) || 1;\n      cnrm[k * 3] = nx / nl; cnrm[k * 3 + 1] = ny / nl; cnrm[k * 3 + 2] = nz / nl;\n    }\n  }\n  const morph = new Float32Array(VERTS * 3);\n  const morphN = new Float32Array(VERTS * 3);\n  // Coarse grid index of fine vertex (x, y) is ((x + 2) / 2, (y + 2) / 2) for even x, y.\n  const cidx = (x, y) => ((y + 2) >> 1) * CG + ((x + 2) >> 1);\n  const coarseAt = (x, y, k, o, nrm) => { // writes coarse position and normal of vertex (x, y) into o[0..2], nrm[0..2]\n    let ax, ay, bx, by;\n    if (!(x & 1) && !(y & 1)) { ax = bx = x; ay = by = y; }\n    else if (y & 1 && x & 1) { ax = x + 1; ay = y - 1; bx = x - 1; by = y + 1; }\n    else if (x & 1) { ax = x - 1; bx = x + 1; ay = by = y; }\n    else { ax = bx = x; ay = y - 1; by = y + 1; }\n    const ia = cidx(ax, ay) * 3, ib = cidx(bx, by) * 3;\n    for (let c = 0; c < 3; c++) { o[c] = (cpos[ia + c] + cpos[ib + c]) / 2; nrm[c] = cnrm[ia + c] + cnrm[ib + c]; }\n    const l = Math.hypot(nrm[0], nrm[1], nrm[2]) || 1;\n    nrm[0] /= l; nrm[1] /= l; nrm[2] /= l;\n  };\n  const cp = [0, 0, 0], cn = [0, 0, 0];\n\n  const positions = new Float32Array(VERTS * 3);\n  const normals = new Float32Array(VERTS * 3);\n  const terr = new Float32Array(VERTS * 3);\n  const noise = new Float32Array(VERTS * 3);\n  const nox = ((cx % NOISE_PERIOD) + NOISE_PERIOD) % NOISE_PERIOD;\n  const noy = ((cyc % NOISE_PERIOD) + NOISE_PERIOD) % NOISE_PERIOD;\n  const noz = ((cz % NOISE_PERIOD) + NOISE_PERIOD) % NOISE_PERIOD;\n\n  for (let y = 0; y < NV; y++) {\n    for (let x = 0; x < NV; x++) {\n      const v = y * NV + x;\n      const k = (y + 1) * G + (x + 1);\n      const px = pos[k * 3], py = pos[k * 3 + 1], pz = pos[k * 3 + 2];\n      positions[v * 3] = px; positions[v * 3 + 1] = py; positions[v * 3 + 2] = pz;\n      noise[v * 3] = px + nox; noise[v * 3 + 1] = py + noy; noise[v * 3 + 2] = pz + noz;\n      // Normal from the neighbouring positions (outward by the face handedness).\n      const ex = pos[(k + 1) * 3] - pos[(k - 1) * 3], ey = pos[(k + 1) * 3 + 1] - pos[(k - 1) * 3 + 1], ez = pos[(k + 1) * 3 + 2] - pos[(k - 1) * 3 + 2];\n      const fx = pos[(k + G) * 3] - pos[(k - G) * 3], fy = pos[(k + G) * 3 + 1] - pos[(k - G) * 3 + 1], fz = pos[(k + G) * 3 + 2] - pos[(k - G) * 3 + 2];\n      let nx = ey * fz - ez * fy, ny = ez * fx - ex * fz, nz = ex * fy - ey * fx;\n      const nl = Math.hypot(nx, ny, nz) || 1;\n      nx /= nl; ny /= nl; nz /= nl;\n      normals[v * 3] = nx; normals[v * 3 + 1] = ny; normals[v * 3 + 2] = nz;\n      const dxk = dirs[k * 3], dyk = dirs[k * 3 + 1], dzk = dirs[k * 3 + 2];\n      // Bilinear shadow.\n      const fxs = x / step, fys = y / step;\n      const x0 = Math.min(SG - 2, Math.floor(fxs)), y0 = Math.min(SG - 2, Math.floor(fys));\n      const tx = fxs - x0, ty = fys - y0;\n      const s = (shadow[y0 * SG + x0] * (1 - tx) + shadow[y0 * SG + x0 + 1] * tx) * (1 - ty) + (shadow[(y0 + 1) * SG + x0] * (1 - tx) + shadow[(y0 + 1) * SG + x0 + 1] * tx) * ty;\n      terr[v * 3] = alb[k];\n      terr[v * 3 + 1] = s;\n      terr[v * 3 + 2] = Math.max(0, 1 - (nx * dxk + ny * dyk + nz * dzk));\n      coarseAt(x, y, k, cp, cn);\n      morph[v * 3] = cp[0] - px; morph[v * 3 + 1] = cp[1] - py; morph[v * 3 + 2] = cp[2] - pz;\n      morphN[v * 3] = cn[0]; morphN[v * 3 + 1] = cn[1]; morphN[v * 3 + 2] = cn[2];\n    }\n  }\n\n  // Skirts: a copy of each edge vertex pushed down along the radial, to hide cracks between LODs.\n  const depth = 0.4 * spacing + 0.001; // short: geomorphing leaves only sub-pixel cracks\n  let sv = NCORE;\n  const skirt = (x, y) => {\n    const v = y * NV + x;\n    const k = (y + 1) * G + (x + 1);\n    const dxk = dirs[k * 3], dyk = dirs[k * 3 + 1], dzk = dirs[k * 3 + 2];\n    positions[sv * 3] = positions[v * 3] - dxk * depth;\n    positions[sv * 3 + 1] = positions[v * 3 + 1] - dyk * depth;\n    positions[sv * 3 + 2] = positions[v * 3 + 2] - dzk * depth;\n    for (const arr of [terr, noise, normals, morph, morphN]) {\n      arr[sv * 3] = arr[v * 3]; arr[sv * 3 + 1] = arr[v * 3 + 1]; arr[sv * 3 + 2] = arr[v * 3 + 2];\n    }\n    sv++;\n  };\n  for (let x = 0; x < NV; x++) skirt(x, 0); // bottom (y = 0)\n  for (let x = 0; x < NV; x++) skirt(x, N); // top\n  for (let y = 0; y < NV; y++) skirt(0, y); // left\n  for (let y = 0; y < NV; y++) skirt(N, y); // right\n\n  // Bounding sphere (relative to the tile centre) around the box of all vertices, skirts included.\n  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];\n  for (let v = 0; v < VERTS; v++) {\n    for (let a = 0; a < 3; a++) {\n      const c = positions[v * 3 + a];\n      if (c < lo[a]) lo[a] = c;\n      if (c > hi[a]) hi[a] = c;\n    }\n  }\n  const bc = [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2];\n  let radius = 0;\n  for (let v = 0; v < VERTS; v++) radius = Math.max(radius, Math.hypot(positions[v * 3] - bc[0], positions[v * 3 + 1] - bc[1], positions[v * 3 + 2] - bc[2]));\n\n  return { positions, normals, terr, noise, morph, morphN, center: [cx, cyc, cz], bc, radius, hmin, hmax };\n}\n\nself.onmessage = ({ data }) => {\n  const t0 = performance.now();\n  const r = build(data);\n  self.postMessage({ id: data.id, ...r, ms: performance.now() - t0 }, [r.positions.buffer, r.normals.buffer, r.terr.buffer, r.noise.buffer, r.morph.buffer, r.morphN.buffer]);\n};\n\nreturn {  };\n})();\n"};</script>
 <script type="module">
@@ -2010,12 +2114,40 @@ const isNewerSchema = (save) => Number.isFinite(save?.schema_version) && save.sc
 
 return { SCHEMA_VERSION, THRUST_BASE, THRUST_GROWTH, BOOST_BASE, BOOST_GROWTH, BRAKE_DECAY, STOP_DECAY, STOP_BELOW, MIN_CAP, WELL_TIME, ARRIVAL_RADII, ARRIVAL_MIN_KM, MAX_RATE, RATE_TAU, ASSIST_TAU, ALIGN_GAIN, SHIP_RADIUS, IMPACT_KEEP, IMPACT_COOLDOWN, LASER_RANGE, LASER_COOLDOWN, LASER_PULSE_HEAT, LASER_COOL_RATE, LASER_RESUME, LASER_PULSE_TIME, LASER_MAX_R, pulsesFor, relFrom, relTo, surfaceDistance, forwardOf, upOf, angleTo, nearestBody, fieldsNear, speedCap, arrivalRadius, lookQuat, newGame, alignVector, FIELD_TARGET, targetOf, step, laserTarget, HOVER_EXIT, hoverAlt, HOVER_ENTRY, HOVER_SCALE_ALT, HOVER_H_MAX, HOVER_H_ACC, HOVER_V_MAX, HOVER_THRUST, BOUNCE_MAX, HOVER_YAW, DESCENT_ASSIST, GEAR_HEIGHT, TOUCH_VS, TOUCH_HS, TOUCH_SLOPE, landingBody, toSave, migrateV1, fromSave, isNewerSchema };
 })();
+// ---- device.js
+__mods["device.js"] = (() => {
+// Form factor. A phone/tablet cannot be told from a laptop by its GPU string (an iPhone and an M1 Mac both report
+// "Apple GPU"), so this looks at the input hardware instead: a touch screen with no fine pointer (mouse/trackpad).
+// iPadOS reports itself as a Mac, so the check is on touch points, not the user agent. `?touch=1` / `?touch=0`
+// forces it either way (testing on a desktop, or a touch laptop that wants the desktop controls).
+
+function detectTouch(env = globalThis) {
+  try {
+    const q = new URLSearchParams(env.location?.search ?? "").get("touch");
+    if (q === "1") return true;
+    if (q === "0") return false;
+    const mm = (m) => !!env.matchMedia?.(m)?.matches;
+    const points = env.navigator?.maxTouchPoints ?? 0;
+    if (points <= 0) return false;
+    // Primary pointer coarse, or no fine pointer at all (iPad with a keyboard still has a coarse primary).
+    return mm("(pointer: coarse)") || !mm("(any-pointer: fine)");
+  } catch {
+    return false;
+  }
+}
+
+const IS_TOUCH = detectTouch();
+
+return { detectTouch, IS_TOUCH };
+})();
 // ---- save.js
 __mods["save.js"] = (() => {
 // Persistence, entirely in the browser: the save lives in localStorage. There is no server.
 // Clearing the site's data (or the browser cache, in some browsers) deletes it, so the player
 // can export the save to a file and import it back (also how an old server save is brought over).
 // We ask for persistent storage so the browser doesn't evict it under storage pressure.
+
+const { IS_TOUCH } = __mods["device.js"];
 
 const LOCAL_KEY = "lightyear.save";
 
@@ -2094,18 +2226,21 @@ async function importSaveFile(file) {
 // --- device-local settings (not part of the game save) -------------------------------
 
 const SETTINGS_KEY = "lightyear.settings";
-const SETTINGS_DEFAULTS = { sensitivity: 1, invertY: false, quality: "auto", volume: 0.7, muted: false };
+// steering: touch devices only, "stick" (on-screen virtual stick) or "tilt" (device orientation).
+const SETTINGS_DEFAULTS = { sensitivity: 1, invertY: false, quality: "auto", volume: 0.7, muted: false, steering: "stick" };
 
-function loadSettings() {
+// touch: phones/tablets never get the high preset (render/quality.js clampQuality), so a stored "high" reads as medium.
+function loadSettings(touch = IS_TOUCH) {
   try {
     const s = JSON.parse(localStorage.getItem(SETTINGS_KEY)) ?? {};
     const num = (v, lo, hi, d) => (Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d);
     return {
       sensitivity: num(s.sensitivity, 0.2, 3, SETTINGS_DEFAULTS.sensitivity),
       invertY: s.invertY === true,
-      quality: ["low", "medium", "high", "auto"].includes(s.quality) ? s.quality : SETTINGS_DEFAULTS.quality,
+      quality: ["low", "medium", "high", "auto"].includes(s.quality) ? (touch && s.quality === "high" ? "medium" : s.quality) : SETTINGS_DEFAULTS.quality,
       volume: num(s.volume, 0, 1, SETTINGS_DEFAULTS.volume),
       muted: s.muted === true,
+      steering: s.steering === "tilt" ? "tilt" : "stick",
     };
   } catch {
     return { ...SETTINGS_DEFAULTS };
@@ -2147,7 +2282,7 @@ const ACTION_KEYS = {
   Escape: ["escape"],
 };
 
-function createInput({ target, enabled = () => true, onAction = () => {}, onLock = () => {}, onLockError = () => {} }) {
+function createInput({ target, enabled = () => true, onAction = () => {}, onLock = () => {}, onLockError = () => {}, touch = null }) {
   const settings = { sensitivity: 1, invertY: false };
   const keys = new Set();
   const stick = { x: 0, y: 0 }; // x: right +, y: down + (raw mouse sense)
@@ -2172,6 +2307,7 @@ function createInput({ target, enabled = () => true, onAction = () => {}, onLock
     lmb = false;
     fireLatch = false;
     alt = false;
+    touch?.releaseAll();
   }
 
   // --- keyboard
@@ -2326,18 +2462,19 @@ function createInput({ target, enabled = () => true, onAction = () => {}, onLock
     const sx = stick.x * s;
     const sy = stick.y * s;
     const pad = readPad();
+    const tc = touch ? touch.frame(dt) : null; // touch controls merge like the gamepad
 
     const out = {
-      pitch: clamp1((settings.invertY ? sy : -sy) + k("ArrowUp") - k("ArrowDown") + (pad?.pitch ?? 0)),
-      yaw: clamp1(sx + k("KeyD") + k("ArrowRight") - k("KeyA") - k("ArrowLeft") + (pad?.yaw ?? 0)),
-      roll: clamp1(k("KeyE") - k("KeyQ") + (pad?.roll ?? 0)),
-      thrust: keys.has("KeyW") || !!pad?.thrust,
-      brake: keys.has("KeyS") || !!pad?.brake,
-      boost: keys.has("ShiftLeft") || keys.has("ShiftRight") || !!pad?.boost,
-      stop: keys.has("KeyX") || !!pad?.stop,
-      align: keys.has("KeyF") || !!pad?.align,
-      fire: lmb || keys.has("Space") || !!pad?.fire || fireLatch,
-      look: { yaw: look.yaw, pitch: look.pitch },
+      pitch: clamp1((settings.invertY ? sy : -sy) + k("ArrowUp") - k("ArrowDown") + (pad?.pitch ?? 0) + (tc?.pitch ?? 0)),
+      yaw: clamp1(sx + k("KeyD") + k("ArrowRight") - k("KeyA") - k("ArrowLeft") + (pad?.yaw ?? 0) + (tc?.yaw ?? 0)),
+      roll: clamp1(k("KeyE") - k("KeyQ") + (pad?.roll ?? 0) + (tc?.roll ?? 0)),
+      thrust: keys.has("KeyW") || !!pad?.thrust || !!tc?.thrust,
+      brake: keys.has("KeyS") || !!pad?.brake || !!tc?.brake,
+      boost: keys.has("ShiftLeft") || keys.has("ShiftRight") || !!pad?.boost || !!tc?.boost,
+      stop: keys.has("KeyX") || !!pad?.stop || !!tc?.stop,
+      align: keys.has("KeyF") || !!pad?.align || !!tc?.align,
+      fire: lmb || keys.has("Space") || !!pad?.fire || !!tc?.fire || fireLatch,
+      look: tc && (tc.look.yaw || tc.look.pitch) ? tc.look : { yaw: look.yaw, pitch: look.pitch },
       stick: { x: sx, y: sy },
     };
     fireLatch = false;
@@ -2515,6 +2652,7 @@ const { TOUCH_HS, TOUCH_SLOPE, TOUCH_VS, angleTo, fieldsNear, forwardOf, pulsesF
 const { gravityOf, landable } = __mods["terrain.js"];
 const { len, scale } = __mods["vec.js"];
 const fmt = __mods["format.js"];
+const { IS_TOUCH } = __mods["device.js"];
 
 const MONO = 'ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace';
 const ACCENT = "#78e6ff";
@@ -2563,15 +2701,37 @@ const CONTROLS = [
   { note: "Safe touchdown: under 4 m/s down, 6 m/s sideways, on a slope under 25°." },
 ];
 
+const CONTROLS_TOUCH = [
+  ["Left thumb", "floating stick: up/down pitch, left/right yaw"],
+  ["Tilt mode", "turn the phone like a wheel to yaw; push the top away to dive"],
+  ["Re-centre", "top bar (tilt mode): set the current pose as neutral"],
+  ["◀ ▶ (left edge)", "roll (hold)"],
+  ["THRUST / BRAKE", "hold; slide between them"],
+  ["BOOST", "toggle (off with BRAKE / STOP)"],
+  ["STOP", "all-stop (hold)"],
+  ["ALIGN", "toggle auto-align on target (off when you steer)"],
+  ["FIRE", "tap: one pulse · hold: keep firing"],
+  ["Right drag", "free look"],
+  ["Top bar", "pause · nav · camera · previous / next target"],
+  { head: "Hover & landing (within 8–30 km of airless bodies)" },
+  ["FWD / BACK", "forward / back"],
+  ["Stick up / down", "climb / descend"],
+  ["◀ ▶ (left edge)", "strafe"],
+  ["Stick left / right", "turn"],
+  ["HOLD", "hover hold"],
+  ["FAST", "fast (×5 speed, toggle)"],
+  { note: "Safe touchdown: under 4 m/s down, 6 m/s sideways, on a slope under 25°." },
+];
+
 const $ = (id) => document.getElementById(id);
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 // Ambient belts (main, Kuiper) have no drive limit: an "asteroid belt", not a debris field.
 const isBelt = (field) => field.shape === "belt" || !Number.isFinite(profileOf(field).cap);
 
-function controlsTable(el) {
+function controlsTable(el, rows = CONTROLS) {
   const dl = document.createElement("dl");
   dl.style.display = "contents";
-  for (const row of CONTROLS) {
+  for (const row of rows) {
     if (!Array.isArray(row)) {
       const div = document.createElement("div");
       div.className = row.head ? "c-head" : "c-note";
@@ -2620,8 +2780,14 @@ function createHud({ overlay, actions, onSetting }) {
   };
 
   // --- static DOM ---------------------------------------------------------------------
-  controlsTable($("start-controls"));
-  controlsTable($("pause-controls"));
+  controlsTable($("start-controls"), IS_TOUCH ? CONTROLS_TOUCH : CONTROLS);
+  controlsTable($("pause-controls"), IS_TOUCH ? CONTROLS_TOUCH : CONTROLS);
+  if (IS_TOUCH) {
+    $("start-go").textContent = "Tap to fly";
+    $("nav").classList.add("hidden"); // an overlay on touch, opened from the top bar
+    $("lbl-sens").textContent = "Steering sensitivity";
+    $("lbl-inv").textContent = "Invert Y (stick/tilt up = nose down)";
+  }
 
   const navRows = new Map(); // id -> { li, d } for the star-system list
   for (const star of STAR_LIST) {
@@ -2664,6 +2830,7 @@ function createHud({ overlay, actions, onSetting }) {
     ["set-quality", "quality", (el) => el.value],
     ["set-volume", "volume", (el) => Number(el.value)],
     ["set-camera", "camera", (el) => el.value],
+    ["set-steer", "steering", (el) => el.value],
   ]) {
     $(id).addEventListener("input", (e) => {
       const v = read(e.target);
@@ -2674,6 +2841,9 @@ function createHud({ overlay, actions, onSetting }) {
     });
   }
 
+  // Phones/tablets never get the high preset: drop it from the menu.
+  if (IS_TOUCH) for (const o of [...$("set-quality").options]) if (o.value === "high") o.remove();
+
   function syncSettings(settings, camera) {
     $("set-sens").value = settings.sensitivity;
     $("set-sens-v").textContent = settings.sensitivity.toFixed(1);
@@ -2682,6 +2852,7 @@ function createHud({ overlay, actions, onSetting }) {
     $("set-volume").value = settings.muted ? 0 : settings.volume;
     $("set-volume-v").textContent = `${Math.round((settings.muted ? 0 : settings.volume) * 100)}%`;
     $("set-camera").value = camera;
+    $("set-steer").value = settings.steering ?? "stick";
   }
 
   // --- toasts / flash / arrival ----------------------------------------------------------
@@ -3458,7 +3629,7 @@ function createHud({ overlay, actions, onSetting }) {
   };
 }
 
-return { GEAR_ALT_KM, CONTROLS, createHud };
+return { GEAR_ALT_KM, CONTROLS, CONTROLS_TOUCH, createHud };
 })();
 // ---- audio.js
 __mods["audio.js"] = (() => {
@@ -3856,6 +4027,412 @@ function createAudio() {
 }
 
 return { createAudio };
+})();
+// ---- tilt.js
+__mods["tilt.js"] = (() => {
+// Tilt steering maths: pure, no DOM (tested under node).
+// DeviceOrientationEvent beta/gamma -> where "up" is in the device frame -> in the current screen frame -> a
+// steering-wheel angle and a yoke angle, relative to a neutral pose captured at (re)centre.
+
+const D2R = Math.PI / 180;
+
+// World-up unit vector in device coords (x right, y toward the top edge, z out of the screen), from the W3C
+// Z-X'-Y'' angles. Phone upright in portrait (beta 90, gamma 0) -> (0, 1, 0).
+function upInDevice(betaDeg, gammaDeg) {
+  const b = betaDeg * D2R;
+  const g = gammaDeg * D2R;
+  return { x: -Math.cos(b) * Math.sin(g), y: Math.sin(b), z: Math.cos(b) * Math.cos(g) };
+}
+
+// Same vector in the displayed screen's coords (x right, y up on screen, z out of screen).
+// angleDeg = screen.orientation.angle (90: device top points left; 270: device top points right).
+function toScreen(u, angleDeg) {
+  const t = angleDeg * D2R;
+  const c = Math.cos(t);
+  const s = Math.sin(t);
+  return { x: u.x * c - u.y * s, y: u.x * s + u.y * c, z: u.z };
+}
+
+// wheel: rotation of "up" within the screen plane (0 = level; negative = phone turned clockwise, right side down).
+// nose: how far the top edge leans back toward the user relative to the screen plane (positive = toward the user).
+function tiltPose(s) {
+  return { wheel: Math.atan2(s.x, s.y), nose: Math.atan2(s.z, Math.hypot(s.x, s.y)) };
+}
+
+const wrap = (a) => {
+  let r = a % (2 * Math.PI);
+  if (r > Math.PI) r -= 2 * Math.PI;
+  else if (r <= -Math.PI) r += 2 * Math.PI;
+  return r;
+};
+
+// Deflection from the neutral pose -> { yaw, pitch } in [-1, 1].
+// Turning the phone like a steering wheel clockwise -> yaw +. Pushing the yoke (top edge away from the player) -> pitch -.
+function tiltControls(pose, neutral, { range = 25 * D2R, deadzone = 2 * D2R, sensitivity = 1 } = {}) {
+  const axis = (d) => {
+    const m = Math.abs(d);
+    if (m <= deadzone) return 0;
+    const v = ((m - deadzone) * sensitivity) / range;
+    return Math.sign(d) * Math.min(1, v);
+  };
+  const dWheel = wrap(pose.wheel - neutral.wheel);
+  const dNose = wrap(pose.nose - neutral.nose);
+  return { yaw: axis(-dWheel) || 0, pitch: axis(dNose) || 0 };
+}
+
+// Browser helper (reads globals, but only when called): current screen orientation angle in degrees.
+function screenAngle(env = globalThis) {
+  const a = env.screen?.orientation?.angle;
+  if (Number.isFinite(a)) return a;
+  const w = env.orientation;
+  return Number.isFinite(w) ? (w + 360) % 360 : 0;
+}
+
+return { upInDevice, toScreen, tiltPose, tiltControls, screenAngle };
+})();
+// ---- touch.js
+__mods["touch.js"] = (() => {
+// Touch controls: floating virtual stick, hold/toggle buttons, free-look drag, optional tilt steering.
+// Builds its own DOM inside `root`; frame(dt) returns a partial control frame that input.js merges like the gamepad.
+const { screenAngle, tiltControls, tiltPose, toScreen, upInDevice } = __mods["tilt.js"];
+
+const STICK_RADIUS = 60; // css px
+const STICK_DEADZONE = 0.08;
+const LOOK_GAIN = 0.005; // rad per px at sensitivity 1
+const LOOK_TAU = 0.18; // s: free look springs back
+const LOOK_MAX_YAW = (150 * Math.PI) / 180;
+const LOOK_MAX_PITCH = (80 * Math.PI) / 180;
+const ALIGN_BREAK = 0.3; // steering deflection that cancels auto-align
+const TILT_WAIT_MS = 1500;
+
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+const clamp1 = (v) => clamp(v, -1, 1);
+
+function h(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text != null) e.textContent = text;
+  return e;
+}
+
+function createTouchControls({ root, enabled = () => true, onAction = () => {}, settings = { sensitivity: 1, invertY: false } }) {
+  let mode = "cruise";
+  let steering = "stick";
+  let boostOn = false;
+  let alignOn = false;
+  let fireLatch = false;
+  const look = { yaw: 0, pitch: 0 };
+  const ptrs = new Map(); // pointerId -> { kind: "stick"|"look"|"btn"|"tap", btn?, x, y, ox, oy }
+  const stick = { x: 0, y: 0 }; // x right +, y down +, unit disc
+  let tiltPoseNow = null;
+  let tiltNeutral = null;
+  let tiltListening = false;
+  let tiltEvents = 0;
+
+  // --- DOM ------------------------------------------------------------------------------
+  root.replaceChildren();
+  const zoneL = h("div", "t-zone t-zone-l");
+  zoneL.dataset.zone = "left";
+  const zoneR = h("div", "t-zone t-zone-r");
+  zoneR.dataset.zone = "right";
+  const base = h("div", "t-stick");
+  const knob = h("div", "t-knob");
+  base.append(knob);
+  base.hidden = true;
+
+  const labels = {}; // btn -> { glyph, cap } elements, for the hover relabel
+  const btns = {};
+  function button(name, cls, glyph, cap, parent) {
+    const b = h("button", `t-btn ${cls}`);
+    b.type = "button";
+    b.dataset.btn = name;
+    const g = h("b", "", glyph);
+    b.append(g);
+    let c = null;
+    if (cap != null) {
+      c = h("small", "", cap);
+      b.append(c);
+    }
+    labels[name] = { g, c };
+    btns[name] = b;
+    parent.append(b);
+    return b;
+  }
+
+  const top = h("div", "t-top");
+  button("pause", "t-small", "II", "pause", top);
+  button("nav", "t-small", "NAV", null, top);
+  button("camera", "t-small", "CAM", null, top);
+  button("prev", "t-small", "◀", "tgt", top);
+  button("next", "t-small", "▶", "tgt", top);
+  button("recenter", "t-small t-recenter", "⌖", "centre", top);
+
+  const rollG = h("div", "t-roll");
+  button("rollL", "t-hold", "◀", "roll", rollG);
+  button("rollR", "t-hold", "▶", "roll", rollG);
+
+  const cl = h("div", "t-cluster");
+  button("align", "t-toggle t-a-align", "ALIGN", null, cl);
+  button("stop", "t-hold t-a-stop", "STOP", null, cl);
+  button("brake", "t-hold t-a-brake", "BRAKE", null, cl);
+  button("thrust", "t-hold t-a-thrust", "THRUST", null, cl);
+  button("boost", "t-toggle t-a-boost", "BOOST", null, cl);
+  button("fire", "t-hold t-a-fire", "FIRE", null, cl);
+
+  root.append(zoneL, zoneR, base, top, rollG, cl);
+
+  const HOLD = new Set(["rollL", "rollR", "stop", "brake", "thrust", "fire"]);
+  const TOGGLE = new Set(["boost", "align"]);
+
+  function relabel() {
+    const hv = mode === "hover";
+    labels.rollL.c.textContent = labels.rollR.c.textContent = hv ? "strafe" : "roll";
+    labels.thrust.g.textContent = hv ? "FWD" : "THRUST";
+    labels.brake.g.textContent = hv ? "BACK" : "BRAKE";
+    labels.boost.g.textContent = hv ? "FAST" : "BOOST";
+    labels.stop.g.textContent = hv ? "HOLD" : "STOP";
+    root.classList.toggle("t-hover", hv);
+  }
+  relabel();
+
+  const held = (name) => {
+    for (const p of ptrs.values()) if (p.kind === "btn" && p.btn === name) return true;
+    return false;
+  };
+  function paint() {
+    for (const [name, b] of Object.entries(btns)) {
+      const on = name === "boost" ? boostOn : name === "align" ? alignOn : held(name);
+      b.classList.toggle("on", on);
+    }
+  }
+
+  // --- buttons --------------------------------------------------------------------------
+  function press(name) {
+    if (name === "fire") fireLatch = true;
+    if ((name === "brake" || name === "stop") && boostOn) boostOn = false;
+  }
+
+  function beginButton(e, name) {
+    if (HOLD.has(name)) {
+      ptrs.set(e.pointerId, { kind: "btn", btn: name });
+      press(name);
+    } else if (TOGGLE.has(name)) {
+      ptrs.set(e.pointerId, { kind: "tap" });
+      if (name === "boost") boostOn = !boostOn;
+      else alignOn = !alignOn;
+    } else {
+      ptrs.set(e.pointerId, { kind: "tap" });
+      if (name === "pause") onAction("escape");
+      else if (name === "nav") onAction("nav");
+      else if (name === "camera") onAction("camera");
+      else if (name === "prev") onAction("target", -1);
+      else if (name === "next") onAction("target", 1);
+      else if (name === "recenter") recenter();
+    }
+    paint();
+  }
+
+  // --- pointers -------------------------------------------------------------------------
+  const hasKind = (k) => [...ptrs.values()].some((p) => p.kind === k);
+
+  root.addEventListener("pointerdown", (e) => {
+    const b = e.target.closest?.("[data-btn]");
+    const z = e.target.closest?.("[data-zone]");
+    if (!b && !z) return;
+    e.preventDefault();
+    if (!enabled()) return;
+    try {
+      e.target.setPointerCapture?.(e.pointerId);
+    } catch {}
+    if (b) return beginButton(e, b.dataset.btn);
+    const useStick = z.dataset.zone === "left" && steering === "stick" && !hasKind("stick");
+    if (useStick) {
+      ptrs.set(e.pointerId, { kind: "stick", ox: e.clientX, oy: e.clientY });
+      base.style.transform = `translate(${e.clientX}px, ${e.clientY}px)`;
+      knob.style.transform = "translate(0px, 0px)";
+      base.hidden = false;
+      stick.x = stick.y = 0;
+    } else {
+      ptrs.set(e.pointerId, { kind: "look", x: e.clientX, y: e.clientY });
+    }
+  });
+
+  function onMove(e) {
+    const p = ptrs.get(e.pointerId);
+    if (!p) return;
+    if (p.kind === "stick") {
+      let dx = (e.clientX - p.ox) / STICK_RADIUS;
+      let dy = (e.clientY - p.oy) / STICK_RADIUS;
+      const m = Math.hypot(dx, dy);
+      if (m > 1) {
+        dx /= m;
+        dy /= m;
+      }
+      stick.x = dx;
+      stick.y = dy;
+      knob.style.transform = `translate(${dx * STICK_RADIUS}px, ${dy * STICK_RADIUS}px)`;
+    } else if (p.kind === "look") {
+      const dx = e.clientX - p.x;
+      const dy = e.clientY - p.y;
+      p.x = e.clientX;
+      p.y = e.clientY;
+      look.yaw = clamp(look.yaw + dx * LOOK_GAIN * settings.sensitivity, -LOOK_MAX_YAW, LOOK_MAX_YAW);
+      look.pitch = clamp(look.pitch - dy * LOOK_GAIN * settings.sensitivity, -LOOK_MAX_PITCH, LOOK_MAX_PITCH);
+    } else if (p.kind === "btn") {
+      // Slide-over: whichever hold button is under the finger is the one pressed.
+      const under = document.elementFromPoint(e.clientX, e.clientY)?.closest?.("[data-btn]");
+      const name = under && HOLD.has(under.dataset.btn) ? under.dataset.btn : null;
+      if (name !== p.btn) {
+        p.btn = name;
+        if (name) press(name);
+        paint();
+      }
+    }
+  }
+  function onUp(e) {
+    const p = ptrs.get(e.pointerId);
+    if (!p) return;
+    ptrs.delete(e.pointerId);
+    if (p.kind === "stick") {
+      stick.x = stick.y = 0;
+      base.hidden = true;
+    }
+    paint();
+  }
+  window.addEventListener("pointermove", onMove);
+  window.addEventListener("pointerup", onUp);
+  window.addEventListener("pointercancel", onUp);
+  // No page zoom/scroll/menus from the control layer.
+  root.addEventListener("contextmenu", (e) => e.preventDefault());
+  document.addEventListener("gesturestart", (e) => e.preventDefault());
+
+  function releaseAll() {
+    ptrs.clear();
+    stick.x = stick.y = 0;
+    base.hidden = true;
+    fireLatch = false;
+    paint();
+  }
+
+  // --- tilt -----------------------------------------------------------------------------
+  function onOrient(e) {
+    if (e.beta == null || e.gamma == null) return;
+    tiltEvents++;
+    tiltPoseNow = tiltPose(toScreen(upInDevice(e.beta, e.gamma), screenAngle()));
+  }
+  function listenTilt() {
+    if (tiltListening) return;
+    tiltListening = true;
+    window.addEventListener("deviceorientation", onOrient);
+  }
+  function recenter() {
+    tiltNeutral = null; // the next frame captures the then-current pose
+  }
+  // Must be called from a user gesture (iOS). Resolves true once orientation events are flowing.
+  function requestTiltPermission() {
+    let perm = null;
+    try {
+      const DOE = window.DeviceOrientationEvent;
+      if (typeof DOE?.requestPermission === "function") perm = DOE.requestPermission(); // synchronously, inside the gesture
+    } catch {
+      return Promise.resolve(false);
+    }
+    return (async () => {
+      if (perm) {
+        let r = "denied";
+        try {
+          r = await perm;
+        } catch {}
+        if (r !== "granted") return false;
+      }
+      listenTilt();
+      const start = tiltEvents;
+      const t0 = performance.now();
+      while (tiltEvents === start && performance.now() - t0 < TILT_WAIT_MS) await new Promise((r) => setTimeout(r, 50));
+      return tiltEvents > start;
+    })();
+  }
+
+  // --- frame ----------------------------------------------------------------------------
+  function frame(dt) {
+    if (!hasKind("look")) {
+      const f = Math.exp(-dt / LOOK_TAU);
+      look.yaw *= f;
+      look.pitch *= f;
+      if (Math.abs(look.yaw) < 1e-4) look.yaw = 0;
+      if (Math.abs(look.pitch) < 1e-4) look.pitch = 0;
+    }
+    let yaw = 0;
+    let pitch = 0; // nose up +
+    if (steering === "stick") {
+      const m = Math.hypot(stick.x, stick.y);
+      if (m >= STICK_DEADZONE) {
+        const s = (m - STICK_DEADZONE) / (1 - STICK_DEADZONE) / m;
+        yaw = stick.x * s;
+        pitch = -stick.y * s;
+      }
+    } else if (tiltPoseNow) {
+      if (!tiltNeutral) tiltNeutral = { ...tiltPoseNow };
+      const c = tiltControls(tiltPoseNow, tiltNeutral, { sensitivity: 1 });
+      yaw = c.yaw;
+      pitch = c.pitch;
+    }
+    yaw = clamp1(yaw * settings.sensitivity);
+    pitch = clamp1(pitch * settings.sensitivity);
+    if (settings.invertY) pitch = -pitch;
+    if (alignOn && Math.hypot(yaw, pitch) > ALIGN_BREAK) {
+      alignOn = false;
+      paint();
+    }
+    const out = {
+      pitch,
+      yaw,
+      roll: (held("rollR") ? 1 : 0) - (held("rollL") ? 1 : 0),
+      thrust: held("thrust"),
+      brake: held("brake"),
+      boost: boostOn,
+      stop: held("stop"),
+      align: alignOn,
+      fire: held("fire") || fireLatch,
+      look: { yaw: look.yaw, pitch: look.pitch },
+    };
+    fireLatch = false;
+    return out;
+  }
+
+  return {
+    frame,
+    releaseAll,
+    recenter,
+    requestTiltPermission,
+    setMode(m) {
+      const next = m === "hover" ? "hover" : "cruise";
+      if (next === mode) return;
+      mode = next;
+      relabel();
+    },
+    setSteering(s) {
+      steering = s === "tilt" ? "tilt" : "stick";
+      root.classList.toggle("t-tilt", steering === "tilt");
+      if (steering === "tilt") {
+        listenTilt(); // Android needs no permission; iOS only delivers events once granted
+        recenter();
+      } else {
+        for (const [id, p] of ptrs) if (p.kind === "stick") ptrs.delete(id);
+        stick.x = stick.y = 0;
+        base.hidden = true;
+      }
+    },
+    show(on) {
+      root.hidden = !on;
+    },
+    get steering() {
+      return steering;
+    },
+  };
+}
+
+return { createTouchControls };
 })();
 // ---- render/util.js
 __mods["render/util.js"] = (() => {
@@ -7337,6 +7914,15 @@ const PRESETS = {
   high: { msaa: 4, fxaa: false, bloomScale: 1, bgStars: 26000, dust: 1500, rockCap: 9000, sphereSeg: [128, 96], sphereNear: [384, 240], maxPr: 2, planetQ: 1, terrain: { k: 2.6, spacing: 0.007, cache: 1200, workers: 3 }, shadowMap: 2048 },
 };
 const PRESET_ORDER = ["low", "medium", "high"];
+// The highest preset a device may use, by form factor (see autoPlan).
+const maxPresetFor = (touch) => (touch ? "medium" : "high");
+// A requested quality name, clamped to what the device allows ("auto" passes through).
+function clampQuality(name, touch) {
+  if (name === "auto") return name;
+  if (!PRESETS[name]) return "auto";
+  const top = PRESET_ORDER.indexOf(maxPresetFor(touch));
+  return PRESET_ORDER.indexOf(name) > top ? PRESET_ORDER[top] : name;
+}
 
 // --- GPU tier ---------------------------------------------------------------------------------
 
@@ -7366,8 +7952,13 @@ function detectGpu(gl) {
 
 // Where auto starts. High DPI on a big screen is a cost of its own (4x the pixels of dpr 1 for the same window), so
 // it starts lower and lets the controller climb. Returns { top: preset it may climb back to, start: preset to start on,
-// maxPr, startPr }.
-function autoPlan(tier, dpr, cssW, cssH) {
+// maxPr, startPr }. Touch devices (phones/tablets) start on low and may climb to medium: small, very dense screens,
+// tile GPUs that pay heavily for MSAA, and sustained load throttles them within minutes, so high is never offered.
+function autoPlan(tier, dpr, cssW, cssH, touch = false) {
+  if (touch) {
+    const maxPr = Math.min(dpr, 1.5);
+    return { top: "medium", start: "low", maxPr, startPr: Math.min(maxPr, 1.25) };
+  }
   const bigHiDpi = dpr >= 2 && cssW * cssH >= 1.0e6;
   if (tier === "integrated") {
     const maxPr = Math.min(dpr, 1.25);
@@ -7499,7 +8090,7 @@ class AdaptiveResolution {
   }
 }
 
-return { PRESETS, PRESET_ORDER, classifyGpu, detectGpu, autoPlan, AdaptiveResolution };
+return { PRESETS, PRESET_ORDER, maxPresetFor, clampQuality, classifyGpu, detectGpu, autoPlan, AdaptiveResolution };
 })();
 // ---- render/cockpit.js
 __mods["render/cockpit.js"] = (() => {
@@ -8129,7 +8720,8 @@ const { createLandscape } = __mods["render/landscape.js"];
 const { createLaser } = __mods["render/laser.js"];
 const { createOrbits } = __mods["render/orbits.js"];
 const { createPlanets } = __mods["render/planets.js"];
-const { AdaptiveResolution, PRESETS, PRESET_ORDER, autoPlan, detectGpu } = __mods["render/quality.js"];
+const { AdaptiveResolution, PRESETS, PRESET_ORDER, autoPlan, clampQuality, detectGpu } = __mods["render/quality.js"];
+const { IS_TOUCH } = __mods["device.js"];
 const { createShip } = __mods["render/ship.js"];
 const { createSky } = __mods["render/sky.js"];
 const { createStars } = __mods["render/stars.js"];
@@ -8210,8 +8802,9 @@ async function createRenderer(canvas, options = { quality: "auto" }) {
   // name: "low" | "medium" | "high" | "auto". Auto picks the start preset and resolution from the GPU tier and screen
   // (quality.js autoPlan) and then lets AdaptiveResolution move the pixel ratio and, if that is not enough, the preset.
   function applyQuality(name) {
+    name = clampQuality(name, IS_TOUCH);
     stats.quality = name;
-    const plan = name === "auto" ? autoPlan(gpuInfo.tier, window.devicePixelRatio || 1, canvas.clientWidth || window.innerWidth, canvas.clientHeight || window.innerHeight) : null;
+    const plan = name === "auto" ? autoPlan(gpuInfo.tier, window.devicePixelRatio || 1, canvas.clientWidth || window.innerWidth, canvas.clientHeight || window.innerHeight, IS_TOUCH) : null;
     const presetName = plan ? plan.start : PRESETS[name] ? name : "high";
     applyPreset(presetName, plan);
     if (plan) {
@@ -8462,6 +9055,8 @@ const { createInput } = __mods["input.js"];
 const { GEAR_ALT_KM, createHud } = __mods["hud.js"];
 const { gravityOf } = __mods["terrain.js"];
 const { createAudio } = __mods["audio.js"];
+const { IS_TOUCH } = __mods["device.js"];
+const { createTouchControls } = __mods["touch.js"];
 
 const AUTOSAVE_MS = 5000;
 const MAX_FRAME_DT = 0.1;
@@ -8473,6 +9068,7 @@ const HOVER_THRUST_MS2 = sim.HOVER_THRUST * 1000; // m/s^2, full climb authority
 const $ = (id) => document.getElementById(id);
 
 async function boot() {
+  document.documentElement.classList.toggle("touch", IS_TOUCH);
   const settings = store.loadSettings();
   const audio = createAudio();
   audio.setVolume(settings.volume);
@@ -8501,7 +9097,15 @@ async function boot() {
   let pausedAt = 0;
   let orbits = true;
 
+  // Touch devices: on-screen controls (merged into the input frame like a gamepad); never pointer lock.
+  let touch = null;
+  if (IS_TOUCH) {
+    touch = createTouchControls({ root: $("touch"), enabled: () => started && !paused, onAction: handleAction, settings });
+    touch.setSteering(settings.steering);
+  }
+
   const input = createInput({
+    touch,
     target: canvas,
     enabled: () => started && !paused,
     onAction: handleAction,
@@ -8524,10 +9128,15 @@ async function boot() {
     },
     onSetting: applySetting,
   });
-  hud.syncSettings(settings, state.settings.camera);
   if (readOnly) {
     hud.setBanner("This save was written by a newer version of Lightyear. Running read-only: your progress will not be saved.");
   }
+
+  // The menu shows the steering actually in effect (tilt can fall back to the stick without changing the stored choice).
+  function syncUi() {
+    hud.syncSettings({ ...settings, steering: touch?.steering ?? settings.steering }, state.settings.camera);
+  }
+  syncUi();
 
   // --- targets / settings / actions -----------------------------------------------------
 
@@ -8553,6 +9162,13 @@ async function boot() {
     if (key === "sensitivity") input.settings.sensitivity = value;
     else if (key === "invertY") input.settings.invertY = value;
     else if (key === "quality") renderer.setQuality(value);
+    else if (key === "steering" && touch) {
+      touch.setSteering(value);
+      if (value === "tilt") {
+        tiltFailed = false;
+        enableTilt(); // inside the menu tap: iOS wants the permission request from a gesture
+      }
+    }
     else if (key === "volume") {
       settings.muted = false;
       audio.setMuted(false);
@@ -8566,7 +9182,7 @@ async function boot() {
       case "target": return cycleTarget(arg);
       case "camera": {
         state.settings.camera = state.settings.camera === "first" ? "third" : "first";
-        hud.syncSettings(settings, state.settings.camera);
+        syncUi();
         return;
       }
       case "nav": return hud.toggleNav();
@@ -8580,7 +9196,7 @@ async function boot() {
         settings.muted = !settings.muted;
         audio.setMuted(settings.muted);
         store.saveSettings(settings);
-        hud.syncSettings(settings, state.settings.camera);
+        syncUi();
         return hud.toast(settings.muted ? "Sound off" : "Sound on");
       }
       case "stats": return hud.toggleStats();
@@ -8593,7 +9209,36 @@ async function boot() {
     }
   }
 
+  // Tilt steering: ask for motion permission (iOS) / wait for orientation events; fall back to the stick.
+  let tiltFailed = false;
+  function enableTilt() {
+    touch.requestTiltPermission().then((ok) => {
+      if (ok || tiltFailed) return;
+      tiltFailed = true;
+      touch.setSteering("stick"); // runtime only: the stored preference stays "tilt"
+      syncUi();
+      hud.toast("Tilt unavailable \u2014 using the stick", "warn");
+    });
+  }
+
+  // Best effort, all of it: iOS Safari has neither fullscreen nor orientation lock.
+  function enterFullscreen() {
+    try {
+      const r = document.documentElement.requestFullscreen?.({ navigationUI: "hide" });
+      Promise.resolve(r)
+        .catch(() => {})
+        .then(() => screen.orientation?.lock?.("landscape"))
+        .catch(() => {});
+    } catch {}
+  }
+
   function resume({ lock = true } = {}) {
+    if (IS_TOUCH) {
+      lock = false;
+      touch.recenter();
+      enterFullscreen();
+      if (settings.steering === "tilt" && !tiltFailed) enableTilt();
+    }
     started = true;
     paused = false;
     hud.showStart(false);
@@ -8611,7 +9256,7 @@ async function boot() {
     pausedAt = performance.now();
     input.releaseAll();
     input.exitLock();
-    hud.syncSettings(settings, state.settings.camera);
+    syncUi();
     hud.showPause(true);
     persist();
   }
@@ -8684,6 +9329,14 @@ async function boot() {
     if (!paused) persist();
   }, AUTOSAVE_MS);
 
+  // Portrait on a phone: the "rotate" overlay covers the game, so don't keep flying behind it.
+  if (IS_TOUCH) {
+    const portrait = window.matchMedia("(orientation: portrait)");
+    portrait.addEventListener("change", () => {
+      if (portrait.matches && started && !paused) pause();
+    });
+  }
+
   window.addEventListener("resize", () => {
     renderer.resize();
     hud.resize();
@@ -8717,6 +9370,7 @@ async function boot() {
         ev.shots.push(...(e.shots ?? []));
       }
     }
+    touch?.setMode(state.ship.mode);
     const look = ctl?.look ?? { yaw: 0, pitch: 0 };
     renderer.frame(state, {
       dt: paused ? 0 : dt,
@@ -8792,6 +9446,7 @@ async function boot() {
     sim,
     asteroids, // for automated tests
     input,
+    touch,
     hud,
     audio,
     store,
