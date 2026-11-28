@@ -12,13 +12,14 @@ import {
 
 const idle = { pitch: 0, yaw: 0, roll: 0, thrust: false, brake: false, boost: false, stop: false, align: false };
 const run = (state, input, seconds, dt = 1 / 60) => {
-  const ev = { arrived: [], impacts: [], destroyed: [], shots: [] };
+  const ev = { arrived: [], impacts: [], destroyed: [], bolts: [], boltHits: [] };
   for (let t = 0; t < seconds; t += dt) {
     const e = step(state, { ...idle, ...input }, dt);
     ev.arrived.push(...e.arrived);
     ev.impacts.push(...e.impacts);
     ev.destroyed.push(...e.destroyed);
-    ev.shots.push(...e.shots);
+    ev.bolts.push(...e.bolts);
+    ev.boltHits.push(...e.boltHits);
   }
   return ev;
 };
@@ -247,31 +248,38 @@ function facingRock(pick, gap = 10) {
 }
 // Press and release the trigger n times, `gap` seconds apart.
 function pulses(s, n, gap = 0.3) {
-  const ev = { destroyed: [], shots: [] };
+  const ev = { destroyed: [], bolts: [], boltHits: [] };
   for (let i = 0; i < n; i++) {
     const a = step(s, { ...idle, fire: true }, 1 / 60);
     ev.destroyed.push(...a.destroyed);
-    ev.shots.push(...a.shots);
+    ev.bolts.push(...a.bolts);
+    ev.boltHits.push(...a.boltHits);
     const b = run(s, {}, gap);
     ev.destroyed.push(...b.destroyed);
+    ev.boltHits.push(...b.boltHits);
   }
   return ev;
 }
 
 test("one laser pulse per press: holding the trigger fires once", () => {
   const s = newGame();
-  const held = run(s, { fire: true }, 2);
-  assert.equal(held.shots.length, 1);
+  const held = run(s, { fire: true }, 0.25);
+  assert.equal(held.bolts.length, 1);
   run(s, {}, 0.1); // release
-  assert.equal(pulses(s, 3).shots.length, 3);
+  assert.equal(pulses(s, 3).bolts.length, 3);
 });
 
 test("pulses break a rock after pulsesFor(r) hits, and broken rocks stop colliding", () => {
-  const { s } = facingRock((r) => r.r > 1.2 && r.r < 2);
+  const { s } = facingRock((r) => r.r > 3.1 && r.r < 4);
   const t = laserTarget(s);
   assert.ok(t, "rock in the beam");
   const need = pulsesFor(t.rock.r);
   assert.ok(need >= 2);
+  assert.equal(pulsesFor(1.5), 1);
+  assert.equal(pulsesFor(3), 2);
+  assert.equal(pulsesFor(4), 3);
+  assert.equal(pulsesFor(5), 5);
+  assert.equal(pulsesFor(5.01), Infinity);
   let ev = pulses(s, need - 1);
   assert.equal(ev.destroyed.length, 0);
   near(s.laser.progress, (need - 1) / need, 1e-9);
@@ -287,7 +295,7 @@ test("rapid pulses overheat the laser, and it recovers", () => {
   const s = newGame();
   const ev = pulses(s, 20, LASER_COOLDOWN + 0.01);
   assert.equal(s.laser.overheated, true);
-  assert.ok(ev.shots.length < 20, `${ev.shots.length} shots`);
+  assert.ok(ev.bolts.length < 20, `${ev.bolts.length} shots`);
   run(s, {}, 3);
   assert.equal(s.laser.overheated, false);
 });

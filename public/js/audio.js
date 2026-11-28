@@ -138,7 +138,22 @@ export function createAudio() {
     flutter.start();
     hov.connect(master);
 
-    g = { master, engine, engLP, oscGain, whoosh, whBP, pad, hov, hovBP };
+    // Heavy-shot charge whine: two detuned saws through a lowpass, silent until charge() raises it.
+    const chg = gain(0);
+    const chgLP = filter("lowpass", 600, 3);
+    const chgOscs = [0, 7].map((det) => {
+      const o = ctx.createOscillator();
+      o.type = "sawtooth";
+      o.frequency.value = 90;
+      o.detune.value = det;
+      o.connect(chgLP);
+      o.start();
+      return o;
+    });
+    chgLP.connect(chg);
+    chg.connect(master);
+
+    g = { master, engine, engLP, oscGain, whoosh, whBP, pad, hov, hovBP, chg, chgLP, chgOscs };
   }
 
   function env(node, t, peak, attack, decay) {
@@ -200,55 +215,100 @@ export function createAudio() {
         g.pad.gain.setTargetAtTime(paused ? 0.01 : 0.02, t, 0.5);
       });
     },
-    // One laser pulse (call per shot event): a sharp downward-swept saw "pew" plus a noise
-    // crack at the front. Pitch rises a little with heat (0..1), so mashing the trigger
-    // sounds strained.
+    // A plasma bolt leaving the nozzle (call per bolt event): a punchy downward zap over a low thump and a noise
+    // crack. Pitch rises a little with heat (0..1), so mashing the trigger sounds strained.
     zap(heat = 0) {
       if (!g) return;
       safe(() => {
         const t = ctx.currentTime;
-        const k = 1 + 0.35 * clamp(heat, 0, 1);
-        const dur = 0.14;
+        const k = 1 + 0.3 * clamp(heat, 0, 1);
+        const dur = 0.22;
         const o = ctx.createOscillator();
         o.type = "sawtooth";
-        o.frequency.setValueAtTime(1500 * k, t);
-        o.frequency.exponentialRampToValueAtTime(260 * k, t + dur);
-        const bp = filter("bandpass", 1800 * k, 1.1);
+        o.frequency.setValueAtTime(900 * k, t);
+        o.frequency.exponentialRampToValueAtTime(120 * k, t + dur);
+        const lp = filter("lowpass", 2600 * k, 1.2);
+        lp.frequency.exponentialRampToValueAtTime(300, t + dur);
         const e = gain(0);
-        env(e, t, 0.2, 0.002, dur);
-        o.connect(bp);
-        bp.connect(e);
+        env(e, t, 0.26, 0.002, dur);
+        o.connect(lp);
+        lp.connect(e);
         e.connect(g.master);
         o.start(t);
         o.stop(t + dur + 0.05);
+        tone(95 * k, t, 0.16, 0.5, "sine", 42); // thump
         const src = ctx.createBufferSource();
         src.buffer = whiteBuf;
-        const hp = filter("highpass", 3500);
+        const bp = filter("bandpass", 2800, 0.8);
         const ne = gain(0);
-        env(ne, t, 0.1, 0.001, 0.035);
-        src.connect(hp);
-        hp.connect(ne);
+        env(ne, t, 0.14, 0.001, 0.05);
+        src.connect(bp);
+        bp.connect(ne);
         ne.connect(g.master);
         src.start(t);
-        src.stop(t + 0.08);
+        src.stop(t + 0.09);
       });
     },
-    // A shot landed on a rock: a small dry tick.
-    tick() {
+    // Heavy shot released: a deep boom with a crackling tail.
+    heavy() {
       if (!g) return;
       safe(() => {
-        const t = ctx.currentTime + 0.03;
-        tone(190, t, 0.07, 0.35, "triangle", 90);
+        const t = ctx.currentTime;
+        tone(70, t, 0.9, 1.0, "sine", 24);
+        tone(150, t, 0.5, 0.45, "sawtooth", 40);
         const src = ctx.createBufferSource();
         src.buffer = whiteBuf;
-        const bp = filter("bandpass", 2200, 1.5);
+        const bp = filter("bandpass", 1800, 0.7);
+        bp.frequency.exponentialRampToValueAtTime(220, t + 0.7);
         const e = gain(0);
-        env(e, t, 0.12, 0.001, 0.03);
+        env(e, t, 0.45, 0.003, 0.7);
+        const chat = ctx.createOscillator();
+        chat.type = "square";
+        chat.frequency.value = 55;
+        const chatG = gain(0.4);
+        chat.connect(chatG);
+        chatG.connect(e.gain);
+        chat.start(t);
+        chat.stop(t + 0.8);
         src.connect(bp);
         bp.connect(e);
         e.connect(g.master);
         src.start(t);
-        src.stop(t + 0.06);
+        src.stop(t + 0.8);
+      });
+    },
+    // Per frame: heavy-shot charge 0..1. A whine that rises with it; silent at 0.
+    charge(level = 0) {
+      if (!g) return;
+      safe(() => {
+        const t = ctx.currentTime;
+        const c = clamp(level, 0, 1);
+        const f = 90 + 520 * c * c;
+        for (const o of g.chgOscs) o.frequency.setTargetAtTime(f, t, 0.05);
+        g.chgLP.frequency.setTargetAtTime(400 + 2600 * c, t, 0.05);
+        g.chg.gain.setTargetAtTime(c > 0 ? 0.04 + 0.14 * c : 0, t, c > 0 ? 0.08 : 0.03);
+      });
+    },
+    // A bolt hit something: a muffled explosion, bigger and longer for a heavy bolt or a big rock; ground hits
+    // are duller. r is the rock radius in km (0 for ground).
+    boltImpact(heavy = false, r = 0, ground = false) {
+      if (!g) return;
+      safe(() => {
+        const t = ctx.currentTime + 0.02;
+        const s = heavy ? 1 : clamp(0.25 + Math.log2(1 + Math.max(0, r)) / 6, 0.25, 0.6);
+        const dur = 0.25 + 0.7 * s;
+        const src = ctx.createBufferSource();
+        src.buffer = whiteBuf;
+        const lp = filter("lowpass", ground ? 400 : 900);
+        lp.frequency.exponentialRampToValueAtTime(70, t + dur);
+        const e = gain(0);
+        env(e, t, 0.7 * s, 0.004, dur);
+        src.connect(lp);
+        lp.connect(e);
+        e.connect(g.master);
+        src.start(t);
+        src.stop(t + dur + 0.05);
+        tone(120 - 50 * s, t, dur, 0.8 * s, "sine", 30);
       });
     },
     // Per frame: { active (hovering, engines lit), thrust (m/s^2, ~ gravity + climb command) }.

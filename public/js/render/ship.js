@@ -186,7 +186,7 @@ export function createShip(R) {
     const i = add(innerGeo, glowMat); i.position.set(x, y, 0);
   }
 
-  // Mining-laser emitters: a dark collar and a glowing lens either side of the nose. The lens colour follows
+  // Plasma emitters: a dark collar and a glowing lens either side of the nose. The lens colour follows
   // laser heat (setLaserHeat): dull when cold, red-orange when hot.
   const lensMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.05, 0.07, 0.09), side: THREE.DoubleSide });
   const collarGeo = new THREE.CylinderGeometry(0.2, 0.3, 0.85, 14, 1, true).rotateX(Math.PI / 2);
@@ -368,7 +368,7 @@ export function createShip(R) {
     setLaserHeat(heat, firing) {
       const h = Math.min(1, Math.max(0, heat));
       const k = h * h;
-      lensMat.color.setRGB(0.05 + 3.2 * k + (firing ? 0.5 : 0), 0.07 + 0.7 * k * k + (firing ? 1.2 : 0), 0.09 + 0.05 * k + (firing ? 1.6 : 0));
+      lensMat.color.setRGB(0.05 + 3.2 * k + (firing ? 1.8 : 0), 0.07 + 0.7 * k * k + (firing ? 0.8 : 0), 0.09 + 0.05 * k + (firing ? 0.25 : 0));
     },
     update(frame, eased) {
       const dt = Math.min(frame.dt || 1 / 60, 0.1);

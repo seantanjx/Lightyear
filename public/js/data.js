@@ -3,7 +3,7 @@
 // World frame (Three.js convention, Y up): x = ecliptic X (towards the March equinox),
 // y = ecliptic north, z = -ecliptic Y. The ecliptic plane is the XZ plane.
 //
-// Precision: a float64 at 1.7e16 km (Kepler-452) has a ULP of ~4 km, so absolute coordinates
+// Precision: a float64 at 1.7e16 km (Kepler-452) has a ULP of 2 km, so absolute coordinates
 // are useless for flying near a distant planet. Every body therefore lives in a *system*
 // (its host star) and stores `local`, its float64 offset from that star. Only star positions
 // (`abs`, relative to the Sun) are absolute. The ship does the same (sim.js).
@@ -350,6 +350,41 @@ function buildFields() {
     const L = jupL + off * DEG;
     cluster(`trojans-${tag}`, `Jupiter trojans (${tag})`, "sun", eclToWorld([jupR * Math.cos(L), jupR * Math.sin(L), 0]), 15_000);
   }
+  // Trojan swarms at a body's L4 (60° ahead along its orbit) and L5 (60° behind), placed by rotating the body's
+  // offset from what it orbits about the orbit normal. Positive rotation about ecliptic north is prograde here.
+  const rotAbout = (v, n, a) => {
+    const c = Math.cos(a), s = Math.sin(a), k = n[0] * v[0] + n[1] * v[1] + n[2] * v[2];
+    const x = cross(n, v);
+    return [0, 1, 2].map((i) => v[i] * c + x[i] * s + n[i] * k * (1 - c));
+  };
+  const lagrange = (id, name, bodyId, around, normal, radius) => {
+    const b = sunPlanet(bodyId).local;
+    const o = around ? sunPlanet(around).local : [0, 0, 0];
+    const rel = [b[0] - o[0], b[1] - o[1], b[2] - o[2]];
+    for (const [tag, deg] of [["L4", 60], ["L5", -60]]) {
+      const p = rotAbout(rel, normal, deg * DEG);
+      cluster(`${id}-${tag}`, `${name} (${tag})`, "sun", [o[0] + p[0], o[1] + p[1], o[2] + p[2]], radius);
+    }
+  };
+  // Earth–Moon L4/L5: the Kordylewski clouds (real, faint dust clouds), ~384,000 km from both Earth and the Moon.
+  lagrange("kordylewski", "Kordylewski cloud", "moon", "earth", ECLIPTIC_NORTH, 12_000);
+  // Real trojan populations: Earth (2010 TK7, 2020 XL5), Mars (5261 Eureka and kin), Neptune (~30 known).
+  lagrange("earth-trojans", "Earth trojans", "earth", null, ECLIPTIC_NORTH, 15_000);
+  lagrange("mars-trojans", "Mars trojans", "mars", null, ECLIPTIC_NORTH, 12_000);
+  lagrange("neptune-trojans", "Neptune trojans", "neptune", null, ECLIPTIC_NORTH, 18_000);
+  // Near-Earth swarms (gameplay clusters standing in for the near-Earth asteroids, 0.9–1.4 AU).
+  for (let i = 0; i < 8; i++) {
+    const h = (k) => hash01(`nea/${i}/${k}`);
+    const r = (0.9 + h("r") * 0.5) * KM_PER_AU;
+    const L = h("L") * 2 * Math.PI;
+    cluster(`nea-${i}`, `Near-Earth swarm ${i + 1}`, "sun", eclToWorld([r * Math.cos(L), r * Math.sin(L), (h("z") - 0.5) * 0.06 * r]), 5000 + h("R") * 6000);
+  }
+  // Hilda group: asteroids in 3:2 resonance with Jupiter at ~3.97 AU, bunched 60° ahead, 60° behind and opposite Jupiter.
+  for (const [tag, off] of [["ahead", 60], ["behind", -60], ["opposite", 180]]) {
+    const L = jupL + off * DEG;
+    const r = 3.97 * KM_PER_AU;
+    cluster(`hildas-${tag}`, `Hilda group (${tag} of Jupiter)`, "sun", eclToWorld([r * Math.cos(L), r * Math.sin(L), 0]), 14_000);
+  }
   // Kuiper belt: around Pluto and Charon, plus scattered clusters.
   cluster("pluto-field", "Pluto debris field", "sun", trailing("pluto", 40_000), 12_000);
   for (let i = 0; i < 20; i++) {
@@ -374,7 +409,7 @@ function buildFields() {
   fields.push({
     id: "saturn-rings", name: "Saturn's rings", sys: "sun", shape: "ring", profile: "ring",
     center: sat.local, inner: RINGS.Saturn.inner, outer: RINGS.Saturn.outer, halfThickness: 0.8,
-    // Real gaps (km from Saturn's centre): Colombo/Maxwell are tiny; Cassini division is not.
+    // Real gaps (km from Saturn's centre): the Cassini division and the Encke gap.
     gaps: [[117_580, 122_170], [133_400, 133_750]],
     basis: [x, y, z], seed: Math.floor(hash01("saturn-rings") * 2 ** 31),
   });

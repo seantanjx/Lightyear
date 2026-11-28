@@ -28,6 +28,9 @@ import { createStars } from "./stars.js";
 const SPARKS = 70;
 
 export async function createRenderer(canvas, options = { quality: "auto" }) {
+  // Loading screen: progress(frac, message, creepUntil) yields a frame so the bar paints between chunks of work.
+  const progress = options.progress ?? (() => Promise.resolve());
+  await progress(0.16, "Igniting the Sun…");
   const gl = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: "high-performance", logarithmicDepthBuffer: true });
   gl.toneMapping = THREE.ACESFilmicToneMapping;
   gl.toneMappingExposure = 0.62; // three's ACES pre-scales by 1/0.6; this keeps linear 1.0 near display white
@@ -49,18 +52,25 @@ export async function createRenderer(canvas, options = { quality: "auto" }) {
     light: { dir: new THREE.Vector3(0, 1, 0), color: new THREE.Color(1, 1, 1), radiance: 1, starIndex: 0 },
   };
 
+  await progress(0.24, "Mapping the Milky Way…");
   const sky = createSky(R);
+  await progress(0.34, "Charting star systems…");
   const stars = createStars(R);
+  await progress(0.42, "Discovering planets…");
   const planets = createPlanets(R);
+  await progress(0.5, "Surveying landing sites…");
   const landscape = createLandscape(R);
   R.landscape = landscape;
   const orbits = createOrbits(R);
+  await progress(0.57, "Seeding asteroid fields…");
   const asteroids = createAsteroids(R);
+  await progress(0.64, "Building your spaceship…");
   const ship = createShip(R);
   scene.add(ship.root);
   const dust = createDust(R);
   const hoverfx = createHoverFx(R);
   const particles = createParticles(R);
+  await progress(0.7, "Charging plasma cannons…");
   const laser = createLaser(R, { ship, asteroids, rig });
   const sun = new THREE.DirectionalLight(0xffffff, 1);
   scene.add(sun);
@@ -71,6 +81,7 @@ export async function createRenderer(canvas, options = { quality: "auto" }) {
   sun.shadow.bias = -0.0004;
   sun.shadow.normalBias = 0.0004;
   let shadowOn = false;
+  await progress(0.74, "Calibrating optics…");
   const env = createEnvironment(R);
   const post = createPostPass();
 
@@ -180,7 +191,9 @@ export async function createRenderer(canvas, options = { quality: "auto" }) {
 
   applyQuality(stats.quality);
 
-  // Compile every program once, up front, so the first planet/ring/rock does not hitch.
+  // Compile every program once, up front, so the first planet/ring/rock does not hitch. The slow step, especially
+  // on phones: the bar creeps toward 97% meanwhile.
+  await progress(0.8, "Warming up shaders…", 0.97);
   const warm = [...stars.warm(), ...planets.warm(), ...landscape.warm(), ...hoverfx.warm(), ...asteroids.warm(), ...orbits.warm(), ...laser.warm()];
   const was = warm.map((o) => o.visible);
   warm.forEach((o) => (o.visible = true));

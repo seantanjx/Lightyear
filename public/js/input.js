@@ -30,9 +30,9 @@ export function createInput({ target, enabled = () => true, onAction = () => {},
   const look = { yaw: 0, pitch: 0 }; // yaw: right +, pitch: up +
   let rmb = false;
   let lmb = false; // fire (only counts while pointer-locked)
-  // The laser fires one pulse per press (the sim edge-detects `fire`), so a press and release
-  // that both land between two frames must still show up: every press latches this flag, and
-  // the next frame reports fire = true at least once, then clears it.
+  // A press fires one plasma bolt (the sim edge-detects `fire`) and holding charges a heavy shot, so a
+  // press and release that both land between two frames must still show up: every press latches this
+  // flag, and the next frame reports fire = true at least once, then clears it.
   let fireLatch = false;
   let alt = false;
   let moved = false;

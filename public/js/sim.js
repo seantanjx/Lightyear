@@ -19,7 +19,7 @@
 import { add, dot, FORWARD, len, norm, qaxis, qconj, qfromTo, qmul, qnorm, qrot, scale, sub, UP } from "./vec.js";
 import { BODIES, BODY_BY_ID, eclToWorld, FIELD_BY_ID, FIELDS, STAR_LIST } from "./data.js";
 import { gravityOf, groundBelow, LANDABLE, landable, reliefOf } from "./terrain.js";
-import { dirFromFieldLocal, fieldCap, fieldDistance, fromFieldLocal, maxRockRadius, profileOf, rockKey, sweep, toFieldLocal } from "./asteroids.js";
+import { dirFromFieldLocal, fieldCap, fieldDistance, fromFieldLocal, maxRockRadius, profileOf, rocksNear, rockKey, sweep, toFieldLocal } from "./asteroids.js";
 
 export const SCHEMA_VERSION = 3;
 
@@ -48,19 +48,35 @@ export const IMPACT_KEEP = 0.3; // fraction of speed kept after hitting a rock
 export const IMPACT_COOLDOWN = 0.6; // s: grazing the same rock doesn't stack penalties
 const MAX_ROCK = Math.max(...FIELDS.map(maxRockRadius)); // collision search margin
 
-// Mining laser: one hitscan pulse per trigger press (holding doesn't auto-fire), at most one
-// per LASER_COOLDOWN. Each pulse adds LASER_PULSE_HEAT; at full heat the laser locks out until
-// it has cooled to LASER_RESUME. A rock breaks after pulsesFor(r) hits (damage is remembered
-// per rock, so you can switch targets and come back). Rocks above LASER_MAX_R (the giants)
-// are too massive to break.
-export const LASER_RANGE = 60; // km
-export const LASER_COOLDOWN = 0.2; // s between pulses
-export const LASER_PULSE_HEAT = 0.15; // heat per pulse: ~2 pulses/s is sustainable, mashing overheats in ~2.5 s
+// Plasma bolts. A press fires one bolt (a real projectile, `state.bolts`, session-only), at most one per
+// LASER_COOLDOWN. Each bolt adds LASER_PULSE_HEAT; at full heat the weapon locks out until it has cooled to
+// LASER_RESUME. Holding the trigger past CHARGE_DELAY charges a heavy shot (CHARGE_TIME to full); releasing with
+// at least CHARGE_MIN charge fires it, and the heavy shot then needs HEAVY_COOLDOWN before it can charge again.
+// A rock breaks after pulsesFor(r) bolt hits (damage is remembered per rock). Rocks above LASER_MAX_R are too
+// massive for normal bolts; a heavy bolt breaks rocks up to HEAVY_MAX_R outright and shatters small ones nearby.
+export const LASER_RANGE = 60; // km: how far ahead the HUD lock ring looks
+export const LASER_COOLDOWN = 0.2; // s between bolts
+export const LASER_PULSE_HEAT = 0.15; // heat per bolt: ~2 bolts/s is sustainable, mashing overheats in ~2.5 s
 export const LASER_COOL_RATE = 0.3; // heat shed per second
-export const LASER_RESUME = 0.35; // heat level at which an overheated laser comes back
-export const LASER_PULSE_TIME = 0.15; // s a pulse stays visible (laser.firing)
+export const LASER_RESUME = 0.35; // heat level at which an overheated weapon comes back
+export const LASER_PULSE_TIME = 0.15; // s the muzzle stays lit (laser.firing)
 export const LASER_MAX_R = 5; // km
-export const pulsesFor = (r) => (r > LASER_MAX_R ? Infinity : Math.max(1, Math.round(0.6 * r * r + 0.6)));
+export const BOLT_SPEED = 250; // km/s, relative to the ship
+export const BOLT_LIFE = 0.4; // s
+export const BOLT_R = 0.08; // km collision radius
+export const HEAVY_SPEED = 220;
+export const HEAVY_LIFE = 0.5;
+export const HEAVY_R = 0.4;
+export const HEAVY_HEAT = 0.35;
+export const HEAVY_COOLDOWN = 1.5; // s
+export const HEAVY_MAX_R = 15; // km: biggest rock a heavy bolt destroys
+export const HEAVY_BLAST = 4; // km beyond the hit rock's surface
+export const HEAVY_SPLASH = 3; // damage to small rocks inside the blast
+export const CHARGE_DELAY = 0.3; // s of holding before charging starts
+export const CHARGE_TIME = 1.0; // s from 0 to full charge
+export const CHARGE_MIN = 0.25; // least charge that fires a heavy shot on release
+export const BOLT_SWEEP_MAX = 3000; // km/s: faster bolts (supercruise) skip rock and ground tests and just expire
+export const pulsesFor = (r) => (r > LASER_MAX_R ? Infinity : Math.max(1, Math.ceil((r * r) / 6 - 1e-9)));
 
 // --- geometry --------------------------------------------------------------------
 
@@ -185,11 +201,15 @@ export function newGame() {
 }
 
 // Per-session state that is not saved: destroyed rocks (fields are deterministic, so they
-// reform on reload, like drifting debris) and the laser.
+// reform on reload, like drifting debris), the weapon and the bolts in flight.
 function sessionState() {
   return {
     destroyed: new Set(),
-    laser: { firing: false, heat: 0, overheated: false, hit: null, progress: 0, cooldown: 0, shotAge: Infinity, lastShot: null, trigger: false, damage: new Map() },
+    laser: {
+      firing: false, heat: 0, overheated: false, hit: null, progress: 0, cooldown: 0, shotAge: Infinity, trigger: false, damage: new Map(),
+      hold: 0, charge: 0, heavyCooldown: 0, emitter: 0,
+    },
+    bolts: [], // { sys, pos (system-local km), vel (km/s), age, life, heavy, r, emitter }
   };
 }
 
@@ -257,10 +277,11 @@ export function targetOf(id) {
 // input: { pitch, yaw, roll } in -1..1 (pitch + = nose up, yaw + = nose right, roll + = right
 // wing down), and booleans { thrust, brake, boost, stop, align, fire }.
 // Returns { arrived: [body], impacts: [{ field, rock, speedBefore, speedAfter }],
-//           destroyed: [{ field, rock }], touchdowns: [...], shots: [{ hit, point, destroyed }] }.
+//           destroyed: [{ field, rock }], touchdowns: [...], bolts: [{ heavy, emitter }] (fired this step),
+//           boltHits: [{ point (ship-relative km), heavy, rock, field, destroyed, ground, r, sys, world, up }] }.
 export function step(state, input, dt, bodies = BODIES) {
   const ship = state.ship;
-  const events = { arrived: [], impacts: [], destroyed: [], touchdowns: [], shots: [] };
+  const events = { arrived: [], impacts: [], destroyed: [], touchdowns: [], bolts: [], boltHits: [] };
   if (!state.destroyed) Object.assign(state, sessionState());
   if (!state.landed) state.landed = new Set();
 
@@ -296,6 +317,7 @@ export function step(state, input, dt, bodies = BODIES) {
     }
   }
   rebase(ship);
+  stepBolts(state, dt, events, bodies);
   fireLaser(state, !!input.fire, dt, events);
   return events;
 }
@@ -393,42 +415,147 @@ export function laserTarget(state) {
   return { field: best.field, rock: best.rock, key: rockKey(best.field, best.rock), dist, point: scale(fwd, dist) };
 }
 
+// Damage a breakable rock (hits = 1 per normal bolt, 3 from heavy splash); true if it broke.
+function damageRock(state, field, rock, hits, events, heavy = false) {
+  const key = rockKey(field, rock);
+  if (state.destroyed.has(key)) return false;
+  const dmg = (state.laser.damage.get(key) ?? 0) + hits;
+  if (dmg >= pulsesFor(rock.r)) return destroyRock(state, field, rock, events, heavy);
+  state.laser.damage.set(key, dmg);
+  return false;
+}
+
+function destroyRock(state, field, rock, events, heavy = false) {
+  const key = rockKey(field, rock);
+  state.laser.damage.delete(key);
+  state.destroyed.add(key);
+  state.stats.rocksDestroyed = (state.stats.rocksDestroyed ?? 0) + 1;
+  events.destroyed.push({ field, rock, heavy });
+  return true;
+}
+
+// Heavy blast: every other small rock whose surface is within HEAVY_BLAST of `centre` (field-local) takes splash damage.
+function heavyBlast(state, field, centre, radius, except, events) {
+  const octs = profileOf(field).octaves;
+  const found = [];
+  for (let oi = 0; oi < octs.length; oi++) rocksNear(field, oi, centre, radius, found);
+  for (const rk of found) {
+    if (rk === except || rk.seed === except?.seed || rk.r > LASER_MAX_R) continue;
+    damageRock(state, field, rk, HEAVY_SPLASH, events, true);
+  }
+}
+
+// Advance every bolt by dt: swept collision against rocks (and the ground of landable bodies); the first hit
+// ends the bolt. Bolts too fast for sensible tests (supercruise) just fly until they expire.
+function stepBolts(state, dt, events, bodies) {
+  const bolts = state.bolts;
+  if (!bolts?.length) return;
+  const ship = state.ship;
+  let w = 0;
+  for (let i = 0; i < bolts.length; i++) {
+    const b = bolts[i];
+    const p0 = b.pos;
+    const p1 = add(p0, scale(b.vel, dt));
+    b.age += dt;
+    let hit = null; // { t, point (sys-local), field, rock, ground }
+    if (len(b.vel) <= BOLT_SWEEP_MAX) {
+      const travel = len(b.vel) * dt;
+      for (const { field } of fieldsNear(b, travel + MAX_ROCK + b.r)) {
+        const h = sweep(field, toFieldLocal(field, p0), toFieldLocal(field, p1), b.r, state.destroyed);
+        if (h && (!hit || h.t < hit.t)) hit = { t: h.t, field, rock: h.rock, ground: false };
+      }
+      // Ground: sample the segment where it could reach the terrain.
+      for (const body of LANDABLE) {
+        if (body.sys !== b.sys || !bodies.includes(body)) continue;
+        const reach = reliefOf(body) * 1.5 + 0.1;
+        const d0 = len(sub(p0, body.local)), d1 = len(sub(p1, body.local));
+        if (Math.min(d0, d1) - body.radius > reach + travel) continue;
+        const n = Math.min(24, Math.max(1, Math.ceil(travel / 0.25)));
+        for (let k = 1; k <= n; k++) {
+          const t = k / n;
+          if (hit && t >= hit.t) break;
+          const q = add(p0, scale(sub(p1, p0), t));
+          if (groundBelow(body, sub(q, body.local)).alt <= 0) { hit = { t, field: null, rock: null, ground: true, up: norm(sub(q, body.local)) }; break; }
+        }
+      }
+    }
+    if (!hit) {
+      b.pos = p1;
+      if (b.age < b.life) bolts[w++] = b;
+      continue;
+    }
+    const point = add(p0, scale(sub(p1, p0), hit.t));
+    let destroyed = false;
+    let rr = 0;
+    if (hit.rock) {
+      const { field, rock } = hit;
+      rr = rock.r;
+      if (b.heavy) {
+        if (rock.r <= HEAVY_MAX_R) destroyed = destroyRock(state, field, rock, events, true);
+        const centre = destroyed ? [rock.x, rock.y, rock.z] : toFieldLocal(field, point);
+        heavyBlast(state, field, centre, HEAVY_BLAST + (destroyed ? rock.r : 0), rock, events);
+      } else if (rock.r <= LASER_MAX_R) {
+        destroyed = damageRock(state, field, rock, 1, events);
+      }
+    }
+    events.boltHits.push({
+      point: relFrom(ship, b.sys, point), heavy: b.heavy, rock: hit.rock, field: hit.field, destroyed, ground: hit.ground, r: rr,
+      sys: b.sys, world: point, up: hit.up ?? null, // where it happened in the system frame (effects anchor there)
+    });
+  }
+  bolts.length = w;
+}
+
+function spawnBolt(state, heavy) {
+  const ship = state.ship;
+  const L = state.laser;
+  const speed = heavy ? HEAVY_SPEED : BOLT_SPEED;
+  const base = ship.mode === "hover" ? ship.vel : scale(ship.velDir, ship.speed);
+  state.bolts.push({
+    sys: ship.sys, pos: [...ship.pos], vel: add(base, scale(forwardOf(ship), speed)), age: 0,
+    life: heavy ? HEAVY_LIFE : BOLT_LIFE, heavy, r: heavy ? HEAVY_R : BOLT_R, emitter: L.emitter,
+  });
+  L.emitter ^= 1;
+  L.shotAge = 0;
+  return { heavy, emitter: state.bolts.at(-1).emitter };
+}
+
 function fireLaser(state, trigger, dt, events) {
   const L = state.laser;
+  if (!state.bolts) state.bolts = [];
   L.heat = Math.max(0, L.heat - LASER_COOL_RATE * dt);
   if (L.overheated && L.heat <= LASER_RESUME) L.overheated = false;
   L.cooldown = Math.max(0, L.cooldown - dt);
+  L.heavyCooldown = Math.max(0, L.heavyCooldown - dt);
   L.shotAge += dt;
   // What the nose is on (for the HUD's lock ring), whether or not we fire.
   const hit = laserTarget(state);
   if (hit) hit.breakable = hit.rock.r <= LASER_MAX_R;
   L.hit = hit;
   L.progress = hit && hit.breakable ? (L.damage.get(hit.key) ?? 0) / pulsesFor(hit.rock.r) : 0;
-  const pressed = trigger && !L.trigger; // rising edge: one pulse per press
+  const pressed = trigger && !L.trigger; // rising edge: one bolt per press
+  const released = !trigger && L.trigger;
   L.trigger = trigger;
+  if (pressed) L.hold = 0;
+  else if (trigger) L.hold += dt;
+
+  // Charging: the trigger held past CHARGE_DELAY, unless locked out.
+  const canCharge = trigger && !L.overheated && L.heavyCooldown === 0;
+  const charge = canCharge ? Math.min(1, Math.max(0, (L.hold - CHARGE_DELAY) / CHARGE_TIME)) : 0;
+  const releaseCharge = released ? L.charge : 0;
+  L.charge = charge;
+
   if (pressed && L.cooldown === 0 && !L.overheated) {
     L.cooldown = LASER_COOLDOWN;
     L.heat = Math.min(1, L.heat + LASER_PULSE_HEAT);
     if (L.heat >= 1) L.overheated = true;
-    L.shotAge = 0;
-    L.lastShot = { point: hit ? hit.point : scale(forwardOf(state.ship), LASER_RANGE), hit };
-    let destroyed = false;
-    if (hit && hit.breakable) {
-      const dmg = (L.damage.get(hit.key) ?? 0) + 1;
-      if (dmg >= pulsesFor(hit.rock.r)) {
-        L.damage.delete(hit.key);
-        state.destroyed.add(hit.key);
-        state.stats.rocksDestroyed = (state.stats.rocksDestroyed ?? 0) + 1;
-        events.destroyed.push({ field: hit.field, rock: hit.rock });
-        destroyed = true;
-        L.hit = null;
-        L.progress = 0;
-      } else {
-        L.damage.set(hit.key, dmg);
-        L.progress = dmg / pulsesFor(hit.rock.r);
-      }
-    }
-    events.shots.push({ hit, point: L.lastShot.point, destroyed });
+    events.bolts.push(spawnBolt(state, false));
+  } else if (releaseCharge >= CHARGE_MIN && !L.overheated && L.heavyCooldown === 0) {
+    L.cooldown = LASER_COOLDOWN;
+    L.heavyCooldown = HEAVY_COOLDOWN;
+    L.heat = Math.min(1, L.heat + HEAVY_HEAT);
+    if (L.heat >= 1) L.overheated = true;
+    events.bolts.push(spawnBolt(state, true));
   }
   L.firing = L.shotAge < LASER_PULSE_TIME;
 }

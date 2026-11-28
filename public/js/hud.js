@@ -2,7 +2,7 @@
 // through actions.setTarget).
 import { BODIES, BODY_BY_ID, C_KM_S, FIELD_BY_ID, KM_PER_AU, R_EARTH, STAR_LIST } from "./data.js";
 import { fromFieldLocal, profileOf } from "./asteroids.js";
-import { TOUCH_HS, TOUCH_SLOPE, TOUCH_VS, angleTo, fieldsNear, forwardOf, pulsesFor, relFrom, relTo, targetOf } from "./sim.js";
+import { HEAVY_COOLDOWN, TOUCH_HS, TOUCH_SLOPE, TOUCH_VS, angleTo, fieldsNear, forwardOf, pulsesFor, relFrom, relTo, targetOf } from "./sim.js";
 import { gravityOf, landable } from "./terrain.js";
 import { len, scale } from "./vec.js";
 import * as fmt from "./format.js";
@@ -14,15 +14,17 @@ const WARN = "#ffb35c";
 const INK = "#e2ebf8";
 const NEAR_COUNT = 10;
 const FIELD_MARKER_KM = 2e6;
-const NAV_FIELDS = 5;
-const KICK_S = 0.22; // reticle flash after each laser pulse
+const NAV_FIELDS = 8; // nearest asteroid fields listed in the nav panel (any distance; Tab cycles them too)
+const KICK_S = 0.22; // reticle flash after each bolt
+const HITMARK_S = 0.3; // hit marker after a bolt lands on a rock
+const PLASMA = "#ff8a3d";
 const SPEED_BAR_MAX = Math.log10(1e11 * C_KM_S); // bar spans 1 km/s .. 10^11 c
 const DOM_MS = 100;
 const ARRIVAL_MS = 6000;
 const LADDER_ALT_KM = 2; // the touchdown ladder appears below this altitude
 export const GEAR_ALT_KM = 0.6; // legs extend below this altitude (audio cue lives in main.js)
 const LIMITS = { vs: TOUCH_VS, hs: TOUCH_HS, slope: TOUCH_SLOPE };
-const HINT_CRUISE = "Esc pause · Tab target · Space/LMB fire · N nav · H hide HUD";
+const HINT_CRUISE = "Esc pause · Tab target · Space/LMB fire (hold to charge) · N nav · H hide HUD";
 const HINT_HOVER = "W/S fwd/back · mouse ↕ climb/descend · Q/E strafe · X hover hold · Shift fast";
 
 export const CONTROLS = [
@@ -33,7 +35,7 @@ export const CONTROLS = [
   ["A D · ← →", "yaw"],
   ["↑ ↓", "pitch (↑ nose up)"],
   ["Q E", "roll"],
-  ["LMB / Space", "fire a laser pulse (one per press)"],
+  ["LMB / Space", "fire a plasma bolt; hold to charge a heavy shot"],
   ["F (hold)", "auto-align on target"],
   ["Tab / ⇧Tab", "next / previous target"],
   ["Right-drag / Alt", "free look"],
@@ -64,7 +66,7 @@ export const CONTROLS_TOUCH = [
   ["BOOST", "toggle (off with BRAKE / STOP)"],
   ["STOP", "all-stop (hold)"],
   ["ALIGN", "toggle auto-align on target (off when you steer)"],
-  ["FIRE", "tap: one pulse · hold: keep firing"],
+  ["FIRE", "tap: plasma bolt · hold: charge a heavy shot, release to fire"],
   ["Right drag", "free look"],
   ["Top bar", "pause · nav · camera · previous / next target"],
   { head: "Hover & landing (within 8–30 km of airless bodies)" },
@@ -114,7 +116,8 @@ export function createHud({ overlay, actions, onSetting }) {
   let flashTimer = 0;
   let prevMode = "cruise";
   let pings = []; // { t0, n } rock-destroyed pings near the reticle
-  let kicks = []; // { t0, hit } laser pulses, for the reticle flash
+  let kicks = []; // { t0, heavy } bolts fired, for the reticle flash
+  let hitMarks = []; // { t0, kill, heavy } bolts that landed on a rock
   const cache = new Map(); // element -> last text, to skip redundant DOM writes
 
   function resize() {
@@ -419,7 +422,7 @@ export function createHud({ overlay, actions, onSetting }) {
   const DANGER = "#ff8d8d";
   const PING_S = 1.3;
 
-  // Laser HUD around the nose reticle: heat bar, lock ring with progress, contact distance,
+  // Weapon HUD around the nose reticle: charge ring, heat bar, lock ring with progress, contact distance,
   // and "+1 rock" pings. Falls back to screen centre if the nose is off-screen.
   function drawLaser(state, nose, now) {
     const L = state.laser;
@@ -435,10 +438,10 @@ export function createHud({ overlay, actions, onSetting }) {
     for (const k of kicks) {
       const a = (now - k.t0) / KICK_S;
       ctx.globalAlpha = (1 - a) * 0.9;
-      ctx.strokeStyle = k.hit ? "#ffffff" : ACCENT;
-      ctx.lineWidth = 2.5 * (1 - a) + 1;
+      ctx.strokeStyle = k.heavy ? "#ffd9a8" : PLASMA;
+      ctx.lineWidth = (k.heavy ? 4 : 2.5) * (1 - a) + 1;
       ctx.beginPath();
-      ctx.arc(cx, cy, 8 + 24 * a, 0, Math.PI * 2);
+      ctx.arc(cx, cy, 8 + (k.heavy ? 40 : 24) * a, 0, Math.PI * 2);
       ctx.stroke();
       ctx.fillStyle = "#ffffff";
       ctx.beginPath();
@@ -446,6 +449,45 @@ export function createHud({ overlay, actions, onSetting }) {
       ctx.fill();
     }
     ctx.globalAlpha = 1;
+
+    // Hit marker: four ticks round the reticle when a bolt lands on a rock (longer and white on a kill).
+    hitMarks = hitMarks.filter((k) => now - k.t0 < HITMARK_S);
+    for (const k of hitMarks) {
+      const a = (now - k.t0) / HITMARK_S;
+      const r0 = 10 + 6 * a, r1 = r0 + (k.kill || k.heavy ? 12 : 7);
+      ctx.globalAlpha = 1 - a;
+      ctx.strokeStyle = k.kill ? "#ffffff" : PLASMA;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      for (const [dx, dy] of [[1, 1], [-1, 1], [1, -1], [-1, -1]]) {
+        const u = Math.SQRT1_2;
+        ctx.moveTo(cx + dx * u * r0, cy + dy * u * r0);
+        ctx.lineTo(cx + dx * u * r1, cy + dy * u * r1);
+      }
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+
+    // Charge ring: fills (orange, then white-hot) while a heavy shot charges; pulses once it is ready.
+    if (L.charge > 0) {
+      const c = clamp(L.charge, 0, 1);
+      const full = c >= 1;
+      const pulse = full ? 0.7 + 0.3 * Math.sin(now * 20) : 1;
+      ctx.lineCap = "round";
+      ctx.lineWidth = 6;
+      ctx.strokeStyle = "rgba(2,5,12,0.55)";
+      ctx.beginPath();
+      ctx.arc(cx, cy, 36, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.lineWidth = 4;
+      ctx.globalAlpha = pulse;
+      ctx.strokeStyle = full ? "#fff1d6" : c >= 0.25 ? PLASMA : "#b5602a";
+      ctx.beginPath();
+      ctx.arc(cx, cy, 36, -Math.PI / 2, -Math.PI / 2 + c * Math.PI * 2);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+      ctx.lineCap = "butt";
+    }
 
     // Lock ring: what the nose is on. Breakable rocks get one pip per pulse still needed
     // (filled = pulses landed); rocks needing more than MAX_PIPS pulses fall back to an arc.
@@ -489,7 +531,7 @@ export function createHud({ overlay, actions, onSetting }) {
               ctx.stroke();
             }
           }
-          sub = `${filled}/${n} pulses`;
+          sub = `${filled}/${n} hits`;
         } else {
           ctx.lineWidth = 3;
           ctx.strokeStyle = "rgba(2,5,12,0.55)";
@@ -500,7 +542,7 @@ export function createHud({ overlay, actions, onSetting }) {
           ctx.beginPath();
           ctx.arc(cx, cy, R, top, top + p * TAU);
           ctx.stroke();
-          sub = `${Math.round(p * 100)}% · ${Number.isFinite(need) ? need : "?"} pulses`;
+          sub = `${Math.round(p * 100)}% · ${Number.isFinite(need) ? need : "?"} hits`;
         }
       }
       const tx = cx + R + 10;
@@ -530,7 +572,34 @@ export function createHud({ overlay, actions, onSetting }) {
         textWithHalo("OVERHEAT", cx, y + 19, `700 12px ${MONO}`, DANGER);
         ctx.globalAlpha = 1;
       } else {
-        textWithHalo("LASER", cx, y + 19, `600 11px ${MONO}`, "rgba(190,205,225,0.8)");
+        textWithHalo("PLASMA", cx, y + 19, `600 11px ${MONO}`, "rgba(190,205,225,0.8)");
+      }
+      ctx.textAlign = "left";
+    }
+
+    // Heavy shot status: a small cooldown bar, or HEAVY READY (white-hot RELEASE at full charge).
+    {
+      const w = 84;
+      const y = cy + (L.heat > 0.01 || L.overheated ? 74 : 40);
+      const x = cx - w / 2;
+      ctx.textAlign = "center";
+      if (L.heavyCooldown > 0) {
+        const f = 1 - clamp(L.heavyCooldown / HEAVY_COOLDOWN, 0, 1);
+        ctx.fillStyle = "rgba(2,5,12,0.6)";
+        ctx.fillRect(x - 1, y - 1, w + 2, 4);
+        ctx.fillStyle = "rgba(255,255,255,0.12)";
+        ctx.fillRect(x, y, w, 2);
+        ctx.fillStyle = "#b5602a";
+        ctx.fillRect(x, y, w * f, 2);
+        textWithHalo("HEAVY", cx, y + 14, `600 10px ${MONO}`, "rgba(190,205,225,0.55)");
+      } else if (L.overheated) {
+        // the OVERHEAT label already says it
+      } else if (L.charge >= 1) {
+        textWithHalo("RELEASE", cx, y + 14, `700 11px ${MONO}`, "#fff1d6");
+      } else if (L.charge > 0) {
+        textWithHalo(L.charge >= 0.25 ? "HEAVY READY" : "CHARGING", cx, y + 14, `700 10px ${MONO}`, PLASMA);
+      } else {
+        textWithHalo("HEAVY READY", cx, y + 14, `600 10px ${MONO}`, "rgba(255,170,100,0.6)");
       }
       ctx.textAlign = "left";
     }
@@ -921,7 +990,8 @@ export function createHud({ overlay, actions, onSetting }) {
     const mode = state.ship.mode;
     if (mode === "hover" && prevMode !== "hover") toast("HOVER MODE", "info");
     prevMode = mode;
-    for (const sh of ev.shots ?? []) kicks.push({ t0: extra.now, hit: !!sh.hit });
+    for (const b of ev.bolts ?? []) kicks.push({ t0: extra.now, heavy: !!b.heavy });
+    for (const h of ev.boltHits ?? []) if (h.rock) hitMarks.push({ t0: extra.now, kill: !!h.destroyed, heavy: !!h.heavy });
     for (const _ of ev.destroyed ?? []) {
       const live = pings.filter((p) => extra.now - p.t0 < 0.3).length;
       pings.push({ t0: extra.now, slot: Math.min(live, 3) });
@@ -974,6 +1044,7 @@ export function createHud({ overlay, actions, onSetting }) {
       prevMode = "cruise";
       pings = [];
       kicks = [];
+      hitMarks = [];
       nearKey = "";
       fieldsKey = "";
       $("pause-msg").hidden = true;

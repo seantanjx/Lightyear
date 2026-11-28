@@ -8,9 +8,17 @@
   <title>Lightyear</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="style.css">
-  <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
+  <script type="importmap">{"imports":{"three":"./vendor/three/three.module.min.js","three/addons/":"./vendor/three/addons/"}}</script>
 </head>
 <body>
+  <div id="loading" role="progressbar" aria-label="Loading" aria-valuemin="0" aria-valuemax="100" aria-valuenow="2">
+    <div class="ld-card">
+      <div class="ld-title">LIGHTYEAR</div>
+      <div class="ld-sub">real planets · real distances</div>
+      <div class="ld-bar"><div id="ld-fill"></div></div>
+      <div class="ld-row"><span id="ld-msg">Unpacking the engine…</span><span id="ld-pct">2%</span></div>
+    </div>
+  </div>
   <canvas id="view"></canvas>
   <canvas id="overlay"></canvas>
   <div id="flash"></div>
@@ -59,7 +67,7 @@
       <div class="n-scroll">
         <div class="n-head">Nearby</div>
         <ol id="n-near" class="n-list"></ol>
-        <div id="n-fields-head" class="n-head" hidden>Debris fields</div>
+        <div id="n-fields-head" class="n-head" hidden>Asteroid fields</div>
         <ol id="n-fields" class="n-list"></ol>
         <details id="n-stars" open>
           <summary class="n-head">Star systems</summary>

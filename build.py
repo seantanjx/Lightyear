@@ -11,7 +11,10 @@ inlines them into one file:
   and `export function f` / `export const X` into a returned exports object. This relies on
   the code base's conventions (checked here, the build fails otherwise): only declaration
   exports (no `export default`, `export {..}`, `export let`), no import cycles, no top-level await.
-- Three.js and its addons load from jsDelivr through an importmap, pinned to THREE_VERSION.
+- Three.js (minified) and the addons it needs are vendored in public/vendor/three/ (pinned to THREE_VERSION,
+  checked against VENDOR_SHA256) and embedded too: a small classic script turns each one into a blob: URL and
+  registers an importmap for them before the page module runs, so the file works offline with no CDN.
+  Addons' relative imports are rewritten to bare `three/addons/...` specifiers so the importmap resolves them.
 - Web workers get their own self-contained bundles, embedded as strings and started from
   blob: URLs as classic workers (public/js/workers.js); workers can't see the page's importmap.
 - style.css is inlined.
@@ -22,7 +25,9 @@ Stdlib only.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import posixpath
 import re
 import sys
 from pathlib import Path
@@ -32,7 +37,23 @@ SRC = ROOT / "public"
 JS = SRC / "js"
 OUT = ROOT / "lightyear.html"
 THREE_VERSION = "0.170.0"
-CDN = f"https://cdn.jsdelivr.net/npm/three@{THREE_VERSION}"
+VENDOR = SRC / "vendor" / "three"
+# sha256 of every vendored file (fetched from https://cdn.jsdelivr.net/npm/three@0.170.0/). The build refuses to
+# embed anything else.
+VENDOR_SHA256 = {
+    "addons/postprocessing/EffectComposer.js": "d234e578618fa816955ebdc059c049c577e203e650e33cf22bde3f232c29e669",
+    "addons/postprocessing/MaskPass.js": "328cf7db0da5d9be83ffe39d54b01d5ac1fddf108cc98182ddbb056f5c8b537f",
+    "addons/postprocessing/OutputPass.js": "32f879d2179087676631c799857a885586b3cdd13b9731bd3b13f06428bd58b7",
+    "addons/postprocessing/Pass.js": "b3c6128340eaa37e40a6a2f1b738e894c855239417d50959759b34a2b5e89f92",
+    "addons/postprocessing/RenderPass.js": "6c9b8a539ea16e898f65e4760f14937ef9ea94043bd9842c141e0301f41903e8",
+    "addons/postprocessing/ShaderPass.js": "3b28a1ee27e0eb96c0eab137a1f442ccf127a926904eced2d51e125ec44af781",
+    "addons/postprocessing/UnrealBloomPass.js": "3bd23a1097af75c7002d0ffc21a6c14f45c4dd701dbaf737030dfc61fb7c64d9",
+    "addons/shaders/CopyShader.js": "4e3346db194db56a596cd074e9bdb39fb5eb52040c333e0d29dc4eb1324d3b1d",
+    "addons/shaders/LuminosityHighPassShader.js": "9f4866f9abb2d96fd83eec46ba4bf2165b22155a7a37ff425c0f60eba18007cb",
+    "addons/shaders/OutputShader.js": "4944cecd49c0d4d1520a4d927bde8a590fd43f041ee913252b9451855a01d0f0",
+    "addons/utils/BufferGeometryUtils.js": "c25b7930e570e9ec56173cd3b866ec8d2e10016630db3937efb439daf1cedbf6",
+    "three.module.min.js": "08fd7545d13d2c7fb65ab691530a802dafefd638596501854f267d0fb13c39e7",
+}
 ENTRY = "main.js"
 WORKERS = ["render/rockworker.js", "render/terrainworker.js"]
 
@@ -140,12 +161,53 @@ def script_safe(js: str) -> str:
     return js.replace("</script", "<\\/script")
 
 
+ADDON_REL_RE = re.compile(r"""(from\s+)(['"])(\.[^'"]+)\2""")
+
+
+def vendor_modules() -> dict[str, str]:
+    """Specifier -> source for three and every vendored addon, hash-checked."""
+    files = sorted(p for p in VENDOR.rglob("*.js"))
+    found = {p.relative_to(VENDOR).as_posix() for p in files}
+    if found != set(VENDOR_SHA256):
+        raise BuildError(f"vendor/three: files {sorted(found ^ set(VENDOR_SHA256))} don't match VENDOR_SHA256")
+    out: dict[str, str] = {}
+    for p in files:
+        rel = p.relative_to(VENDOR).as_posix()
+        data = p.read_bytes()
+        if hashlib.sha256(data).hexdigest() != VENDOR_SHA256[rel]:
+            raise BuildError(f"vendor/three/{rel}: sha256 mismatch")
+        src = data.decode("utf-8")
+        if rel == "three.module.min.js":
+            out["three"] = src
+            continue
+        sub = rel.removeprefix("addons/")
+        src = ADDON_REL_RE.sub(lambda m: f"{m.group(1)}{m.group(2)}three/addons/{posixpath.normpath(posixpath.join(posixpath.dirname(sub), m.group(3)))}{m.group(2)}", src)
+        out[f"three/addons/{sub}"] = src
+    return out
+
+
+def inline_json(obj) -> str:
+    # JSON inside an inline <script>: escape "<" so no "</script" or "<!--" can end or confuse the element.
+    return json.dumps(obj).replace("<", "\\u003c")
+
+
 def build() -> str:
     page = Bundler(external_ok=True).bundle(ENTRY)
     workers = {Path(w).name: Bundler(external_ok=False).bundle(w) for w in WORKERS}
     html = (SRC / "index.html").read_text(encoding="utf-8")
     css = (SRC / "style.css").read_text(encoding="utf-8")
-    importmap = json.dumps({"imports": {"three": f"{CDN}/build/three.module.js", "three/addons/": f"{CDN}/examples/jsm/"}})
+    vendor = vendor_modules()
+    boot = (
+        "(() => {\n"
+        f"  const src = {inline_json(vendor)};\n"
+        "  const imports = {};\n"
+        "  for (const k in src) imports[k] = URL.createObjectURL(new Blob([src[k]], { type: \"text/javascript\" }));\n"
+        "  const map = document.createElement(\"script\");\n"
+        "  map.type = \"importmap\";\n"
+        "  map.textContent = JSON.stringify({ imports });\n"
+        "  document.currentScript.after(map);\n"
+        "})();"
+    )
 
     def swap(pattern: str, repl: str) -> None:
         nonlocal html
@@ -154,7 +216,7 @@ def build() -> str:
             raise BuildError(f"index.html: expected exactly one match for {pattern!r}, found {n}")
 
     swap(r'<link rel="stylesheet" href="style.css">', f"<style>\n{css}</style>")
-    swap(r'<script type="importmap">.*?</script>', f'<script type="importmap">{importmap}</script>')
+    swap(r'<script type="importmap">.*?</script>', f"<script>\n{boot}\n</script>")
     swap(
         r'<script type="module" src="js/main.js"></script>',
         f"<script>globalThis.__LY_WORKERS = {script_safe(json.dumps(workers))};</script>\n"

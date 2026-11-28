@@ -9,6 +9,9 @@ import { gravityOf } from "./terrain.js";
 import { createAudio } from "./audio.js";
 import { IS_TOUCH } from "./device.js";
 import { createTouchControls } from "./touch.js";
+import { createLoading } from "./loading.js";
+
+const loading = createLoading();
 
 const AUTOSAVE_MS = 5000;
 const MAX_FRAME_DT = 0.1;
@@ -21,12 +24,14 @@ const $ = (id) => document.getElementById(id);
 
 async function boot() {
   document.documentElement.classList.toggle("touch", IS_TOUCH);
+  await loading.step(0.06, "Reading the ship's logbook…");
   const settings = store.loadSettings();
   const audio = createAudio();
   audio.setVolume(settings.volume);
   audio.setMuted(settings.muted);
 
   // Save: localStorage. A save from a newer client is never overwritten.
+  await loading.step(0.1, "Plotting your last position…");
   const saved = await store.load();
   let readOnly = sim.isNewerSchema(saved);
   let state = sim.fromSave(saved);
@@ -35,7 +40,7 @@ async function boot() {
   let renderer;
   try {
     const mod = await import("./render/index.js");
-    renderer = await mod.createRenderer(canvas, { quality: settings.quality });
+    renderer = await mod.createRenderer(canvas, { quality: settings.quality, progress: loading.step });
   } catch (e) {
     console.error("renderer failed to start", e);
     hud0Error(`Renderer failed to start: ${e?.message ?? e}`);
@@ -99,9 +104,13 @@ async function boot() {
   }
 
   function cycleTarget(dir) {
+    // Bodies and the asteroid fields of this system, nearest first (a field's distance is to its boundary).
     const ship = state.ship;
-    const order = [...BODIES].sort((a, b) => sim.surfaceDistance(ship, a) - sim.surfaceDistance(ship, b));
-    const i = order.findIndex((b) => b.id === state.targetId);
+    const order = [
+      ...BODIES.map((b) => ({ id: b.id, d: sim.surfaceDistance(ship, b) })),
+      ...sim.fieldsNear(ship).filter((x) => x.field.shape === "sphere").map((x) => ({ id: `${sim.FIELD_TARGET}${x.field.id}`, d: x.distance })),
+    ].sort((a, b) => a.d - b.d);
+    const i = order.findIndex((e) => e.id === state.targetId);
     setTarget(order[(i + dir + order.length) % order.length].id);
   }
 
@@ -300,7 +309,7 @@ async function boot() {
   let wasOverheated = false;
   let wasHeat = 0;
   const HEAT_WARN = 0.85;
-  const noEvents = () => ({ arrived: [], impacts: [], destroyed: [], touchdowns: [], shots: [] });
+  const noEvents = () => ({ arrived: [], impacts: [], destroyed: [], touchdowns: [], bolts: [], boltHits: [] });
 
   function frame(now) {
     requestAnimationFrame(frame);
@@ -319,7 +328,8 @@ async function boot() {
         ev.impacts.push(...e.impacts);
         ev.destroyed.push(...e.destroyed);
         ev.touchdowns.push(...(e.touchdowns ?? []));
-        ev.shots.push(...(e.shots ?? []));
+        ev.bolts.push(...(e.bolts ?? []));
+        ev.boltHits.push(...(e.boltHits ?? []));
       }
     }
     touch?.setMode(state.ship.mode);
@@ -344,10 +354,14 @@ async function boot() {
     if (ev.arrived.length) audio.chime();
     for (const d of ev.destroyed) audio.explode(d.rock.r);
     const L = state.laser;
-    for (const sh of ev.shots) {
-      audio.zap(L.heat);
-      if (sh.hit) audio.tick();
+    for (const b of ev.bolts) {
+      if (b.heavy) audio.heavy();
+      else audio.zap(L.heat);
     }
+    for (const h of ev.boltHits) {
+      if (h.rock || h.ground) audio.boltImpact(h.heavy, h.r, h.ground);
+    }
+    audio.charge(paused ? 0 : L.charge);
     if (!paused && ((L.overheated && !wasOverheated) || (L.heat >= HEAT_WARN && wasHeat < HEAT_WARN))) audio.warn();
     wasOverheated = L.overheated;
     wasHeat = L.heat;
@@ -408,9 +422,11 @@ async function boot() {
     resume,
   };
   requestAnimationFrame(frame);
+  loading.done();
 }
 
 function hud0Error(msg) {
+  loading.fail(msg);
   const b = $("banner");
   b.hidden = false;
   b.className = "error";
