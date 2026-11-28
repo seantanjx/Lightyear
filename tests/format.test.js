@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { C_KM_S } from "../public/js/data.js";
-import { altitude, angleDeg, compareSpeed, distance, duration, gravity, metresPerSecond, range, speedParts, touchdownCheck } from "../public/js/format.js";
+import { altitude, driveCap, pipCount, angleDeg, compareSpeed, distance, duration, gravity, metresPerSecond, range, speedParts, touchdownCheck } from "../public/js/format.js";
 
 test("compareSpeed picks the largest reference at or below the speed", () => {
   assert.equal(compareSpeed(0), "");
@@ -66,4 +66,17 @@ test("touchdownCheck flags the limits", () => {
   const bad = touchdownCheck({ vs: -0.005, hs: 0.01, slope: 0.5 }, lim);
   assert.deepEqual(bad.issues, ["descent too fast", "drifting", "slope too steep"]);
   assert.equal(bad.slopeBad, true);
+});
+
+test("driveCap never prints Infinity", () => {
+  assert.equal(driveCap(120), "120 km/s");
+  assert.equal(driveCap(12), "12.0 km/s");
+  assert.equal(driveCap(Infinity), "none");
+});
+
+test("pipCount falls back to an arc for huge or infinite pulse counts", () => {
+  assert.equal(pipCount(1), 1);
+  assert.equal(pipCount(16), 16);
+  assert.equal(pipCount(17), null);
+  assert.equal(pipCount(Infinity), null);
 });

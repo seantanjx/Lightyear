@@ -11,6 +11,7 @@ import { relFrom } from "../sim.js";
 import { bodyFrame, LANDABLE, reliefOf, toBodyFrame } from "../terrain.js";
 import { cubeDir, TILE_QUADS as N, tileEdge } from "./cubesphere.js";
 import { patchLandscape } from "./shaders/landscape.js";
+import { newWorker } from "../workers.js";
 
 const ENTER_IN = 3.6; // start drawing terrain inside this many radii (from the body centre)
 const ENTER_OUT = 4.2; // and stop outside this many
@@ -83,7 +84,7 @@ export function createLandscape(R) {
   function ensureWorkers() {
     while (pool.length < params.workers) {
       let w;
-      try { w = new Worker(new URL("./terrainworker.js", import.meta.url), { type: "module" }); } catch { return; }
+      try { w = newWorker("terrainworker.js"); } catch { return; }
       w.onmessage = ({ data }) => {
         const job = inflight.get(data.id);
         inflight.delete(data.id);

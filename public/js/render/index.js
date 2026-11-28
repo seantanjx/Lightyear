@@ -12,14 +12,14 @@ import { fromFieldLocal } from "../asteroids.js";
 import { relFrom } from "../sim.js";
 import { createAsteroids } from "./asteroids.js";
 import { createCameraRig } from "./camera.js";
-import { createDust, createParticles, createPostPass, warpAmount } from "./effects.js";
+import { createDust, createFxaaPass, createParticles, createPostPass, warpAmount } from "./effects.js";
 import { createEnvironment } from "./env.js";
 import { createHoverFx } from "./hoverfx.js";
 import { createLandscape } from "./landscape.js";
 import { createLaser } from "./laser.js";
 import { createOrbits } from "./orbits.js";
 import { createPlanets } from "./planets.js";
-import { AdaptiveResolution, PRESETS } from "./quality.js";
+import { AdaptiveResolution, PRESETS, PRESET_ORDER, autoPlan, detectGpu } from "./quality.js";
 import { createShip } from "./ship.js";
 import { createSky } from "./sky.js";
 import { createStars } from "./stars.js";
@@ -80,6 +80,8 @@ export async function createRenderer(canvas, options = { quality: "auto" }) {
   composer.addPass(bloom);
   composer.addPass(post.pass);
   composer.addPass(new OutputPass());
+  const fxaa = createFxaaPass();
+  composer.addPass(fxaa.pass);
   const bloomSetSize = bloom.setSize.bind(bloom);
 
   // GPU timer queries give real GPU cost (headroom is observable); otherwise fall back to frame interval.
@@ -88,13 +90,35 @@ export async function createRenderer(canvas, options = { quality: "auto" }) {
   const pendingQueries = [];
   let gpuMs = 0;
 
-  const stats = { terrain: landscape.stats, fps: 0, frameMs: 0, pixelRatio: 1, drawCalls: 0, triangles: 0, quality: options.quality ?? "auto" };
+  const stats = { terrain: landscape.stats, fps: 0, frameMs: 0, pixelRatio: 1, drawCalls: 0, triangles: 0, quality: options.quality ?? "auto", tier: "discrete", preset: "high", gpu: "" };
   let adaptive = null;
   let wantPr = 1;
+  const gpuInfo = detectGpu(ctx);
+  stats.gpu = gpuInfo.name;
+  stats.tier = gpuInfo.tier;
 
+  // name: "low" | "medium" | "high" | "auto". Auto picks the start preset and resolution from the GPU tier and screen
+  // (quality.js autoPlan) and then lets AdaptiveResolution move the pixel ratio and, if that is not enough, the preset.
   function applyQuality(name) {
     stats.quality = name;
-    const preset = PRESETS[name === "auto" ? "high" : name] ?? PRESETS.high;
+    const plan = name === "auto" ? autoPlan(gpuInfo.tier, window.devicePixelRatio || 1, canvas.clientWidth || window.innerWidth, canvas.clientHeight || window.innerHeight) : null;
+    const presetName = plan ? plan.start : PRESETS[name] ? name : "high";
+    applyPreset(presetName, plan);
+    if (plan) {
+      const level = PRESET_ORDER.indexOf(presetName);
+      adaptive = new AdaptiveResolution(plan.startPr, Math.min(plan.maxPr, PRESETS[presetName].maxPr), !!timer, level, PRESET_ORDER.indexOf(plan.top));
+      autoPlanNow = plan;
+    } else { adaptive = null; autoPlanNow = null; }
+    const max = Math.min(window.devicePixelRatio || 1, PRESETS[presetName].maxPr);
+    wantPr = adaptive ? adaptive.pr : max;
+    resize();
+  }
+  let autoPlanNow = null;
+
+  // Rebuilds everything that depends on the preset. Does not touch the resolution (the caller resizes).
+  function applyPreset(presetName) {
+    stats.preset = presetName;
+    const preset = PRESETS[presetName];
     R.quality = preset;
     R.sphere.geometry.dispose();
     R.sphere.geometry = new THREE.SphereGeometry(1, ...preset.sphereSeg);
@@ -109,6 +133,7 @@ export async function createRenderer(canvas, options = { quality: "auto" }) {
     dust.setQuality(preset);
     stars.setQuality();
     planets.setQuality();
+    fxaa.pass.enabled = !!preset.fxaa;
     landscape.setQuality(preset);
     if (sun.shadow.mapSize.x !== preset.shadowMap) {
       sun.shadow.mapSize.set(preset.shadowMap, preset.shadowMap);
@@ -117,10 +142,6 @@ export async function createRenderer(canvas, options = { quality: "auto" }) {
       gl.shadowMap.needsUpdate = true;
     }
     asteroids.setQuality();
-    const max = Math.min(window.devicePixelRatio || 1, preset.maxPr);
-    adaptive = name === "auto" ? new AdaptiveResolution(Math.min(max, 1.5), max, !!timer) : null;
-    wantPr = adaptive ? adaptive.pr : max;
-    resize();
   }
 
   function resize() {
@@ -131,6 +152,7 @@ export async function createRenderer(canvas, options = { quality: "auto" }) {
     gl.setSize(w, h, false);
     composer.setPixelRatio(wantPr);
     composer.setSize(w, h);
+    fxaa.setSize(w * wantPr, h * wantPr);
     stats.pixelRatio = wantPr;
   }
 
@@ -212,6 +234,7 @@ export async function createRenderer(canvas, options = { quality: "auto" }) {
   const api = {
     stats,
     landscape, // introspection for tests
+    scene, camera,
     ship,
     resize,
     setQuality(q) {
@@ -296,6 +319,20 @@ export async function createRenderer(canvas, options = { quality: "auto" }) {
       if (adaptive) {
         const next = adaptive.sample(timer ? gpuMs : Math.min(delta, 100), now);
         if (next !== null && next !== wantPr) { wantPr = next; resize(); }
+        const step = adaptive.takeStep();
+        if (step && autoPlanNow) {
+          // Slow at the resolution floor (or calm for a long time): move the whole preset one level.
+          const level = Math.max(0, Math.min(adaptive.topLevel, adaptive.level + step));
+          if (level !== adaptive.level) {
+            adaptive.level = level;
+            const name = PRESET_ORDER[level];
+            applyPreset(name);
+            const max = Math.min(autoPlanNow.maxPr, PRESETS[name].maxPr);
+            adaptive.retarget(max, step < 0 ? Math.min(max, 1) : Math.min(max, 1.25));
+            wantPr = adaptive.pr;
+            resize();
+          }
+        }
       }
     },
   };

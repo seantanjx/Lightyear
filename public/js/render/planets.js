@@ -81,7 +81,7 @@ export function createPlanets(R) {
         uSeed: { value: hash01(b.id) * 30 + 1 }, uTime: { value: 0 },
         uStorm: { value: b.id === "jupiter" || b.id === "neptune" ? 1 : 0 },
         uRadiusKm: { value: b.radius }, uAtmo: { value: new THREE.Vector4(1, 1, 1, 0) },
-        uRing: ringU, uCassini: cassini,
+        uRing: ringU, uCassini: cassini, uQ: { value: R.quality.planetQ ?? 1 },
       },
       vertexShader: PLANET_VERT, fragmentShader: PLANET_FRAG,
     }));
@@ -179,7 +179,10 @@ export function createPlanets(R) {
       return out.filter(Boolean);
     },
     setQuality() {
-      for (const v of views.values()) setGeometry(v, false);
+      for (const v of views.values()) {
+        setGeometry(v, false);
+        v.mesh.material.uniforms.uQ.value = R.quality.planetQ ?? 1;
+      }
     },
     update(state, frame) {
       const ship = state.ship;

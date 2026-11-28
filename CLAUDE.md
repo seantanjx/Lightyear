@@ -16,13 +16,18 @@ Browser-based space exploration game: fly a ship between real planets and exopla
 
 ## Commands
 
-- Run: `uv run server.py [--host 0.0.0.0] [--port 8000] [--save-file data/save.json]`
-- Test: `npm test` (flight model, `node --test`) and `uv run pytest` (server)
-- No build step, no npm dependencies: `public/` is served as-is (ES modules).
+- Build: `uv run build.py` -> `lightyear.html`, the whole game in one file (open it directly, no server).
+  `uv run build.py --check` fails if it is stale; rebuild and commit it with any change under `public/`.
+- Test: `npm test` (sim, asteroids, terrain, saves, formatting; `node --test`). End-to-end: Playwright on
+  `file://<repo>/lightyear.html` (Python Playwright via `uv run --no-project --with playwright`).
+- No npm dependencies. Three.js r170 loads from jsDelivr (importmap, pinned in build.py and public/index.html).
 
 ## Layout
 
-- `server.py`: static files + `GET/PUT/POST/DELETE /api/state` -> `data/save.json` (gitignored). Stdlib only.
+- No server. Saves live in the browser (localStorage, `save.js`) with export/import to a JSON file.
+- `build.py` (stdlib) bundles `public/` into `lightyear.html`: modules become scoped functions, so source must keep
+  to declaration exports only (no `export default/let/{}`), no import cycles, no top-level await (the build checks).
+  Workers are embedded and started via `public/js/workers.js` `newWorker()` (classic worker from a blob when bundled).
 - Pure, no DOM, tested under node: `public/js/data.js` (the universe: real bodies, km, per-system local coords,
   asteroid fields), `sim.js` (flight model, hover/landing, laser, save format), `asteroids.js` (deterministic
   rocks, swept collision), `terrain.js` (height/albedo of landable bodies), `vec.js` (float64 vector/quaternion maths).

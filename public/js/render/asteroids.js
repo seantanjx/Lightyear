@@ -9,11 +9,13 @@ import { FIELDS } from "../data.js";
 import { fieldsNear, relFrom } from "../sim.js";
 import { fromFieldLocal, profileOf, rocksNear, toFieldLocal } from "../asteroids.js";
 import { canvasTexture, fbm3, makeNoise3, normalFromHeight, rng } from "./util.js";
+import { newWorker } from "../workers.js";
 
 const VARIANTS = 6;
 const HEAT_V = 1 << 20;
 const REQUERY = 0.25;     // fraction of view radius
 const QUERY_SCALE = 1.3;  // query radius = view * this
+const pxK = { value: 1e-3 }; // km per pixel per km of distance (1 / focal length in px); updated every frame
 const heatU = { uHeatP: { value: new THREE.Vector3() }, uHeatR: { value: 1 } }; // contact point (view space) and rock radius
 const ZERO = new THREE.Matrix4().makeScale(0, 0, 0); // hides an instance (destroyed rock)
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _p = new THREE.Vector3(), _s = new THREE.Vector3(), _c = new THREE.Color();
@@ -116,23 +118,25 @@ export function createAsteroids(R) {
     }
   }
 
-  // Laser heating: the targeted rock glows with progress and cools after the beam leaves it.
+  // Laser heating: the rock under the nose glows with the damage it has taken (laser.progress, which steps up per
+  // pulse), snaps up to it, and cools slowly (HEAT_COOL per second) once it falls below that or is no longer targeted.
+  const HEAT_COOL = 0.22;
   const heats = new Map(); // key -> 0..1
   function updateHeat(state, dt) {
     const L = state.laser;
-    const want = L?.firing && L.hit?.breakable ? L.hit.key : null;
+    const want = L?.hit?.breakable ? L.hit.key : null;
+    const target = want ? Math.min(1, L.progress * 1.05) : 0;
     if (want) {
-      // Contact point in view space so the glow centres on the beam; fragments (no contact) set uHeatR huge.
+      // Contact point in view space so the glow centres on the bolt; fragments (no contact) set uHeatR huge.
       const off = R.rig.camOff, p = L.hit.point;
       heatU.uHeatP.value.set(p[0] - off.x, p[1] - off.y, p[2] - off.z).applyMatrix4(R.camera.matrixWorldInverse);
       heatU.uHeatR.value = L.hit.rock.r;
+      if (target > 0 && !heats.has(want)) heats.set(want, 0);
     }
-    if (want && !heats.has(want)) heats.set(want, 0);
     for (const [key, v0] of heats) {
-      let v = v0;
-      if (key === want) v += (Math.min(1, Math.max(0.05, L.progress * 1.05)) - v) * Math.min(1, dt * 8);
-      else v -= dt * 0.9;
-      const dead = v <= 0 || state.destroyed?.has(key);
+      const t = key === want ? target : 0;
+      const v = v0 < t ? v0 + (t - v0) * Math.min(1, dt * 14) : Math.max(t, v0 - dt * HEAT_COOL);
+      const dead = v <= 0.002 || state.destroyed?.has(key);
       const c = key.lastIndexOf(":");
       const id = key.slice(0, c), seed = +key.slice(c + 1);
       for (const pool of pools.values()) {
@@ -147,14 +151,16 @@ export function createAsteroids(R) {
     }
   }
 
-  function makeMaterial(view, hu = heatU) {
+  function makeMaterial(view, hu = heatU, minPx = 0) {
     const fade = { value: view };
+    const minU = { value: minPx };
     const mat = new THREE.MeshStandardMaterial({ map: tex.map, normalMap: tex.normalMap, normalScale: new THREE.Vector2(1.1, 1.1), roughness: 0.95, metalness: 0 });
     mat.userData.fade = fade;
-    mat.customProgramCacheKey = () => "rock-fade-spin-heat";
+    mat.customProgramCacheKey = () => "rock-fade-spin-heat-px";
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uFade = fade;
       shader.uniforms.uTime = timeU;
+      shader.uniforms.uPxK = pxK; shader.uniforms.uMinPx = minU;
       shader.uniforms.uHeatP = hu.uHeatP; shader.uniforms.uHeatR = hu.uHeatR;
       // aHeat (0..1, per instance): the mining laser heats the targeted rock to an orange glow.
       shader.fragmentShader = shader.fragmentShader
@@ -162,14 +168,14 @@ export function createAsteroids(R) {
         .replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
           if (vHeat > 0.002) {
             float cr = 1.0 - clamp(texture2D(map, vMapUv).r * 1.25, 0.0, 1.0);          // darker pits glow first
-            float k = pow(vHeat, 2.2);
+            float k = pow(vHeat, 2.0);
             float dc = length(-vViewPosition - uHeatP) / max(uHeatR, 1e-4);              // distance from the beam contact, in radii
             float near = uHeatR > 0.0 && uHeatR < 1e5 ? 0.25 + 0.75 * exp(-dc * dc * 1.1) : 1.0;
             vec3 hot = mix(vec3(1.0, 0.20, 0.03), vec3(1.0, 0.65, 0.28), smoothstep(0.6, 1.0, vHeat));
-            totalEmissiveRadiance += hot * k * near * (0.5 + 2.6 * cr) * 1.6;
+            totalEmissiveRadiance += hot * k * near * (0.5 + 2.6 * cr) * 1.3;
           }`);
       shader.vertexShader = shader.vertexShader
-        .replace("#include <common>", "#include <common>\nuniform float uFade, uTime;\nattribute float aSpin;\nattribute float aHeat;\nvarying float vHeat;")
+        .replace("#include <common>", "#include <common>\nuniform float uFade, uTime, uPxK, uMinPx;\nattribute float aSpin;\nattribute float aHeat;\nvarying float vHeat;")
         .replace("#include <beginnormal_vertex>", `#include <beginnormal_vertex>
           float sa = uTime * aSpin; float cs = cos(sa), sn = sin(sa);
           mat3 spinM = mat3(cs, 0.0, -sn, 0.0, 1.0, 0.0, sn, 0.0, cs);
@@ -178,6 +184,9 @@ export function createAsteroids(R) {
           vHeat = aHeat;
           transformed = spinM * transformed;
           vec4 ic = modelViewMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
+          // Sparse ambient-belt rocks: never smaller than ~uMinPx pixels across, so they read as specks from afar.
+          float rr = length(instanceMatrix[0].xyz);
+          transformed *= max(1.0, uMinPx * length(ic.xyz) * uPxK / max(rr, 1e-9));
           transformed *= 1.0 - smoothstep(uFade * 0.72, uFade, length(ic.xyz));`);
     };
     return mat;
@@ -186,9 +195,11 @@ export function createAsteroids(R) {
   function createPool(field, oi) {
     const prof = profileOf(field);
     const oct = prof.octaves[oi];
-    const detail = oi === 0 ? 2 : 3;
+    const belt = field.shape === "belt";
+    const detail = oi === 0 && !belt ? 2 : 3; // belt rocks are few and big: the higher-detail shapes
     const cap = Math.ceil((oi === 0 ? R.quality.rockCap : R.quality.rockCap / 2) / VARIANTS * 1.5) + 32;
-    const mat = makeMaterial(oct.view);
+    const mat = makeMaterial(oct.view, heatU, belt ? 2.4 : 0);
+    if (belt) mat.emissive.setRGB(0.05, 0.048, 0.044); // far from the Sun the rocks would be near-black specks: a faint self-light keeps them readable
     const meshes = [];
     for (let v = 0; v < VARIANTS; v++) {
       const src = geos[detail][v];
@@ -215,7 +226,7 @@ export function createAsteroids(R) {
   // until the answer arrives. Without Worker support, fall back to querying inline.
   let worker = null;
   try {
-    worker = new Worker(new URL("./rockworker.js", import.meta.url), { type: "module" });
+    worker = newWorker("rockworker.js");
     worker.onmessage = ({ data }) => {
       const job = jobs.get(data.id);
       jobs.delete(data.id);
@@ -306,6 +317,7 @@ export function createAsteroids(R) {
     update(state, frame) {
       const ship = state.ship;
       timeU.value = frame.time % 600;
+      pxK.value = 2 * Math.tan(THREE.MathUtils.degToRad(R.camera.fov) / 2) / (R.size.h * R.size.pr);
       syncDead(state.destroyed);
       updateHeat(state, Math.min(frame.dt || 1 / 60, 0.1));
       const near = fieldsNear(ship, 9500);

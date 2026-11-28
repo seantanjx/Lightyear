@@ -121,3 +121,17 @@ export function touchdownCheck(s, lim) {
   if (s.slope > lim.slope) issues.push("slope too steep");
   return { vsLevel, slopeBad: s.slope > lim.slope, issues, safe: issues.length === 0 };
 }
+
+// --- debris fields -----------------------------------------------------------------------
+
+// A field's drive cap (km/s) as text: "120 km/s", or "none" for ambient belts (cap Infinity).
+export function driveCap(capKmS) {
+  return Number.isFinite(capKmS) ? `${num(capKmS)} km/s` : "none";
+}
+
+// How many laser pips to draw for a rock that takes `n` pulses: null (draw a plain arc
+// instead) for too-massive rocks (Infinity) or more pulses than fit around the ring.
+export const MAX_PIPS = 16;
+export function pipCount(n) {
+  return Number.isFinite(n) && n >= 1 && n <= MAX_PIPS ? Math.round(n) : null;
+}

@@ -6,7 +6,7 @@
   <title>Lightyear</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="style.css">
-  <script type="importmap">{"imports":{"three":"./vendor/three/three.module.js","three/addons/":"./vendor/three/addons/"}}</script>
+  <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
 </head>
 <body>
   <canvas id="view"></canvas>
@@ -23,10 +23,11 @@
         <dt>ETA</dt><dd id="t-eta">—</dd>
         <dt>Off nose</dt><dd id="t-angle">—</dd>
       </dl>
+      <div id="t-note" class="small warn-text" hidden></div>
     </section>
 
     <section id="speed" class="panel">
-      <div class="eyebrow">Velocity <span id="s-limit" class="tag" hidden>Well-limited</span><span id="s-field" class="tag hazard" hidden>Debris field</span></div>
+      <div class="eyebrow">Velocity <span id="s-limit" class="tag" hidden>Well-limited</span><span id="s-field" class="tag hazard" hidden>DEBRIS FIELD</span></div>
       <div class="s-main"><span id="s-value">0</span><span id="s-unit">km/s</span></div>
       <div id="s-sub" class="muted">stationary</div>
       <div id="s-cmp" class="cmp">&nbsp;</div>
@@ -56,6 +57,8 @@
       <div class="n-scroll">
         <div class="n-head">Nearby</div>
         <ol id="n-near" class="n-list"></ol>
+        <div id="n-fields-head" class="n-head" hidden>Debris fields</div>
+        <ol id="n-fields" class="n-list"></ol>
         <details id="n-stars" open>
           <summary class="n-head">Star systems</summary>
           <ol id="n-star-list" class="n-list"></ol>
@@ -63,7 +66,7 @@
       </div>
       <div id="n-stats" class="small muted"></div>
       <div class="n-foot">
-        <span id="n-save" class="small muted">save: —</span>
+        <span id="n-save" class="small muted">not saved yet</span>
         <button id="new-game" type="button">New game</button>
       </div>
     </aside>
@@ -81,6 +84,7 @@
       <h1>LIGHTYEAR</h1>
       <p class="pitch">Fly a ship between real planets and exoplanets, at real scale. From the Moon to Kepler-452 b, 1,800 light-years away.</p>
       <div class="go" id="start-go">Click to fly</div>
+      <p class="small muted save-note">Progress is saved in this browser — export it from the pause menu to back up.</p>
       <div class="controls" id="start-controls"></div>
     </div>
   </div>
@@ -101,6 +105,13 @@
         </label>
       </div>
       <details><summary>Controls</summary><div class="controls" id="pause-controls"></div></details>
+      <div class="save-row">
+        <button id="export-save" type="button">Export save</button>
+        <button id="import-save" type="button">Import save…</button>
+        <input id="import-file" type="file" accept=".json,application/json" hidden>
+      </div>
+      <p class="small muted save-note">Have an old server save (data/save.json)? Import it here.</p>
+      <div id="pause-msg" class="small pause-msg" hidden></div>
       <button id="pause-new" type="button" class="danger">New game</button>
     </div>
   </div>

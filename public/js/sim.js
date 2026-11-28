@@ -17,9 +17,9 @@
 // assist), which gives drift in turns and lets impacts knock the ship off line.
 
 import { add, dot, FORWARD, len, norm, qaxis, qconj, qfromTo, qmul, qnorm, qrot, scale, sub, UP } from "./vec.js";
-import { BODIES, BODY_BY_ID, eclToWorld, FIELDS, STAR_LIST } from "./data.js";
+import { BODIES, BODY_BY_ID, eclToWorld, FIELD_BY_ID, FIELDS, STAR_LIST } from "./data.js";
 import { gravityOf, groundBelow, LANDABLE, landable, reliefOf } from "./terrain.js";
-import { dirFromFieldLocal, fieldCap, fieldDistance, fromFieldLocal, maxRockRadius, rockKey, sweep, toFieldLocal } from "./asteroids.js";
+import { dirFromFieldLocal, fieldCap, fieldDistance, fromFieldLocal, maxRockRadius, profileOf, rockKey, sweep, toFieldLocal } from "./asteroids.js";
 
 export const SCHEMA_VERSION = 3;
 
@@ -48,16 +48,19 @@ export const IMPACT_KEEP = 0.3; // fraction of speed kept after hitting a rock
 export const IMPACT_COOLDOWN = 0.6; // s: grazing the same rock doesn't stack penalties
 const MAX_ROCK = Math.max(...FIELDS.map(maxRockRadius)); // collision search margin
 
-// Mining laser: a hitscan beam from the nose. Continuous fire builds heat; at full heat it
-// shuts off until it has cooled to LASER_RESUME. A rock takes laserTime(r) seconds of beam to
-// break up (progress is kept while it stays the target), so pebbles pop and km-sized rocks
-// need a burst or two. Rocks above LASER_MAX_R (the giants) are too massive to break.
+// Mining laser: one hitscan pulse per trigger press (holding doesn't auto-fire), at most one
+// per LASER_COOLDOWN. Each pulse adds LASER_PULSE_HEAT; at full heat the laser locks out until
+// it has cooled to LASER_RESUME. A rock breaks after pulsesFor(r) hits (damage is remembered
+// per rock, so you can switch targets and come back). Rocks above LASER_MAX_R (the giants)
+// are too massive to break.
 export const LASER_RANGE = 60; // km
-export const LASER_HEAT_TIME = 4; // s of continuous fire from cold to overheat
-export const LASER_COOL_TIME = 2.5; // s from full heat to cold
+export const LASER_COOLDOWN = 0.2; // s between pulses
+export const LASER_PULSE_HEAT = 0.15; // heat per pulse: ~2 pulses/s is sustainable, mashing overheats in ~2.5 s
+export const LASER_COOL_RATE = 0.3; // heat shed per second
 export const LASER_RESUME = 0.35; // heat level at which an overheated laser comes back
+export const LASER_PULSE_TIME = 0.15; // s a pulse stays visible (laser.firing)
 export const LASER_MAX_R = 5; // km
-export const laserTime = (r) => 0.25 + 0.3 * r * r; // s
+export const pulsesFor = (r) => (r > LASER_MAX_R ? Infinity : Math.max(1, Math.round(0.6 * r * r + 0.6)));
 
 // --- geometry --------------------------------------------------------------------
 
@@ -186,7 +189,7 @@ export function newGame() {
 function sessionState() {
   return {
     destroyed: new Set(),
-    laser: { firing: false, heat: 0, overheated: false, hit: null, progress: 0, targetKey: null },
+    laser: { firing: false, heat: 0, overheated: false, hit: null, progress: 0, cooldown: 0, shotAge: Infinity, lastShot: null, trigger: false, damage: new Map() },
   };
 }
 
@@ -216,7 +219,7 @@ export function alignVector(ship, target, bodies = BODIES) {
   let blocker = null;
   let bestAlong = Infinity;
   for (const b of bodies) {
-    if (b === target) continue;
+    if (b === target || b === target.body) continue;
     const r = relTo(ship, b);
     const along = dot(r, u);
     if (along <= 0 || along >= tl) continue;
@@ -235,14 +238,29 @@ export function alignVector(ship, target, bodies = BODIES) {
 
 const clamp1 = (v) => Math.max(-1, Math.min(1, v || 0));
 
+// --- targets ---------------------------------------------------------------------------
+//
+// A target id is a body id or "field:<id>" for a debris cluster. targetOf resolves either to
+// { id, kind: "body" | "field", name, sys, local, radius, body?, field? }; relTo works on it.
+export const FIELD_TARGET = "field:";
+export function targetOf(id) {
+  const b = BODY_BY_ID[id];
+  if (b) return { id, kind: "body", name: b.name, sys: b.sys, local: b.local, radius: b.radius, body: b };
+  if (typeof id === "string" && id.startsWith(FIELD_TARGET)) {
+    const f = FIELD_BY_ID[id.slice(FIELD_TARGET.length)];
+    if (f && f.shape === "sphere") return { id, kind: "field", name: f.name, sys: f.sys, local: f.center, radius: f.radius, field: f };
+  }
+  return null;
+}
+
 // Advance the simulation by dt seconds.
 // input: { pitch, yaw, roll } in -1..1 (pitch + = nose up, yaw + = nose right, roll + = right
 // wing down), and booleans { thrust, brake, boost, stop, align, fire }.
 // Returns { arrived: [body], impacts: [{ field, rock, speedBefore, speedAfter }],
-//           destroyed: [{ field, rock }] }.
+//           destroyed: [{ field, rock }], touchdowns: [...], shots: [{ hit, point, destroyed }] }.
 export function step(state, input, dt, bodies = BODIES) {
   const ship = state.ship;
-  const events = { arrived: [], impacts: [], destroyed: [], touchdowns: [] };
+  const events = { arrived: [], impacts: [], destroyed: [], touchdowns: [], shots: [] };
   if (!state.destroyed) Object.assign(state, sessionState());
   if (!state.landed) state.landed = new Set();
 
@@ -290,7 +308,7 @@ function cruiseStep(state, input, dt, events, bodies) {
   let pitch = clamp1(input.pitch);
   let yaw = clamp1(input.yaw);
   const roll = clamp1(input.roll);
-  const target = BODY_BY_ID[state.targetId];
+  const target = targetOf(state.targetId);
   if (input.align && target && Math.abs(pitch) < 0.05 && Math.abs(yaw) < 0.05) {
     const d = toBody(ship, alignVector(ship, target, bodies)); // [right, up, back]
     const yawErr = Math.atan2(d[0], -d[2]);
@@ -327,7 +345,10 @@ function cruiseStep(state, input, dt, events, bodies) {
   let p1 = add(p0, scale(ship.velDir, ship.speed * dt));
   ship.hitCooldown = Math.max(0, ship.hitCooldown - dt);
   for (const { field, distance } of fieldsNear(ship, ship.speed * dt + MAX_ROCK + SHIP_RADIUS)) {
-    if (distance < 0) ship.field = ship.field ?? field.id;
+    // Report the field that matters most: a cluster or the rings over an ambient belt.
+    if (distance < 0 && (!ship.field || FIELD_BY_ID[ship.field].profile === "belt")) ship.field = field.id;
+    const sweepMax = profileOf(field).sweepMaxSpeed;
+    if (sweepMax && ship.speed > sweepMax) continue; // ambient belt rocks pass in a blur
     const hit = sweep(field, toFieldLocal(field, p0), toFieldLocal(field, p1), SHIP_RADIUS, state.destroyed);
     if (!hit) continue;
     const { rock, normal } = hit;
@@ -374,33 +395,42 @@ export function laserTarget(state) {
 
 function fireLaser(state, trigger, dt, events) {
   const L = state.laser;
+  L.heat = Math.max(0, L.heat - LASER_COOL_RATE * dt);
   if (L.overheated && L.heat <= LASER_RESUME) L.overheated = false;
-  L.firing = trigger && !L.overheated;
-  if (!L.firing) {
-    L.heat = Math.max(0, L.heat - dt / LASER_COOL_TIME);
-    L.hit = null;
-    return;
-  }
-  L.heat = Math.min(1, L.heat + dt / LASER_HEAT_TIME);
-  if (L.heat >= 1) L.overheated = true;
+  L.cooldown = Math.max(0, L.cooldown - dt);
+  L.shotAge += dt;
+  // What the nose is on (for the HUD's lock ring), whether or not we fire.
   const hit = laserTarget(state);
+  if (hit) hit.breakable = hit.rock.r <= LASER_MAX_R;
   L.hit = hit;
-  if (!hit) return;
-  hit.breakable = hit.rock.r <= LASER_MAX_R;
-  if (hit.key !== L.targetKey) {
-    L.targetKey = hit.key;
-    L.progress = 0;
+  L.progress = hit && hit.breakable ? (L.damage.get(hit.key) ?? 0) / pulsesFor(hit.rock.r) : 0;
+  const pressed = trigger && !L.trigger; // rising edge: one pulse per press
+  L.trigger = trigger;
+  if (pressed && L.cooldown === 0 && !L.overheated) {
+    L.cooldown = LASER_COOLDOWN;
+    L.heat = Math.min(1, L.heat + LASER_PULSE_HEAT);
+    if (L.heat >= 1) L.overheated = true;
+    L.shotAge = 0;
+    L.lastShot = { point: hit ? hit.point : scale(forwardOf(state.ship), LASER_RANGE), hit };
+    let destroyed = false;
+    if (hit && hit.breakable) {
+      const dmg = (L.damage.get(hit.key) ?? 0) + 1;
+      if (dmg >= pulsesFor(hit.rock.r)) {
+        L.damage.delete(hit.key);
+        state.destroyed.add(hit.key);
+        state.stats.rocksDestroyed = (state.stats.rocksDestroyed ?? 0) + 1;
+        events.destroyed.push({ field: hit.field, rock: hit.rock });
+        destroyed = true;
+        L.hit = null;
+        L.progress = 0;
+      } else {
+        L.damage.set(hit.key, dmg);
+        L.progress = dmg / pulsesFor(hit.rock.r);
+      }
+    }
+    events.shots.push({ hit, point: L.lastShot.point, destroyed });
   }
-  if (!hit.breakable) return;
-  L.progress += dt / laserTime(hit.rock.r);
-  if (L.progress >= 1) {
-    state.destroyed.add(hit.key);
-    state.stats.rocksDestroyed = (state.stats.rocksDestroyed ?? 0) + 1;
-    events.destroyed.push({ field: hit.field, rock: hit.rock });
-    L.progress = 0;
-    L.targetKey = null;
-    L.hit = null;
-  }
+  L.firing = L.shotAge < LASER_PULSE_TIME;
 }
 
 // --- hover mode and landing ---------------------------------------------------------
@@ -593,7 +623,7 @@ const finiteVec = (v, n, fallback) => (Array.isArray(v) && v.length === n && v.e
 
 function commonFromSave(save, fresh) {
   return {
-    targetId: BODY_BY_ID[save.target_id] ? save.target_id : fresh.targetId,
+    targetId: targetOf(save.target_id) ? save.target_id : fresh.targetId,
     visited: new Set((save.visited ?? []).filter((id) => BODY_BY_ID[id])),
     landed: new Set((save.landed ?? []).filter((id) => BODY_BY_ID[id] && landable(BODY_BY_ID[id]))),
     stats: {

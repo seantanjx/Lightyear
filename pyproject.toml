@@ -1,15 +1,6 @@
 [project]
 name = "lightyear"
 version = "0.1.0"
-description = "Browser-based space exploration game: server and save persistence"
+description = "Browser-based space exploration game: single-file build script"
 requires-python = ">=3.11"
 dependencies = []
-
-[tool.pytest.ini_options]
-testpaths = ["tests"]
-pythonpath = ["."]
-
-[dependency-groups]
-dev = [
-    "pytest>=9.2.0",
-]

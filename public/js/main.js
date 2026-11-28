@@ -1,6 +1,7 @@
 // Entry point: load the save, create the renderer, run the loop (input -> sim -> render -> HUD).
 import { BODIES, BODY_BY_ID } from "./data.js";
 import * as sim from "./sim.js";
+import * as asteroids from "./asteroids.js";
 import * as store from "./save.js";
 import { createInput } from "./input.js";
 import { GEAR_ALT_KM, createHud } from "./hud.js";
@@ -22,7 +23,7 @@ async function boot() {
   audio.setVolume(settings.volume);
   audio.setMuted(settings.muted);
 
-  // Save: server is the source of truth. A save from a newer client is never overwritten.
+  // Save: localStorage. A save from a newer client is never overwritten.
   const saved = await store.load();
   let readOnly = sim.isNewerSchema(saved);
   let state = sim.fromSave(saved);
@@ -63,6 +64,8 @@ async function boot() {
       setTarget: (id) => setTarget(id),
       newGame: () => newGame(),
       resume: () => resume(),
+      exportSave: () => exportSave(),
+      importSave: (file) => importSave(file),
     },
     onSetting: applySetting,
   });
@@ -174,6 +177,40 @@ async function boot() {
     persist();
   }
 
+  // --- export / import ------------------------------------------------------------------
+  function exportSave() {
+    store.exportSave(sim.toSave(state));
+    hud.notify("Save exported");
+  }
+
+  // Also how a player brings over an old v1/v2 server save (data/save.json): fromSave migrates.
+  async function importSave(file) {
+    let parsed;
+    try {
+      parsed = await store.importSaveFile(file);
+    } catch (e) {
+      return hud.notify(`Import failed: ${e?.message ?? e}`, "danger");
+    }
+    if (sim.isNewerSchema(parsed)) {
+      return hud.notify("That save is from a newer version of Lightyear and can't be imported", "danger");
+    }
+    if (!confirm("Importing replaces your current progress with this save. Continue?")) return;
+    let next;
+    try {
+      next = sim.fromSave(parsed);
+    } catch (e) {
+      return hud.notify(`Import failed: ${e?.message ?? e}`, "danger");
+    }
+    next.settings.camera = state.settings.camera;
+    state = next;
+    readOnly = false;
+    hud.setBanner(null);
+    hud.resetTransient();
+    lastTarget = state.targetId;
+    store.save(sim.toSave(state));
+    hud.notify("Save imported");
+  }
+
   // --- persistence ----------------------------------------------------------------------
   function persist() {
     if (!readOnly && started) store.save(sim.toSave(state));
@@ -191,7 +228,6 @@ async function boot() {
   setInterval(() => {
     if (!paused) persist();
   }, AUTOSAVE_MS);
-  // A fresh install has no server save yet: write the starting state once the player starts.
 
   window.addEventListener("resize", () => {
     renderer.resize();
@@ -204,7 +240,7 @@ async function boot() {
   let wasOverheated = false;
   let wasHeat = 0;
   const HEAT_WARN = 0.85;
-  const noEvents = () => ({ arrived: [], impacts: [], destroyed: [], touchdowns: [] });
+  const noEvents = () => ({ arrived: [], impacts: [], destroyed: [], touchdowns: [], shots: [] });
 
   function frame(now) {
     requestAnimationFrame(frame);
@@ -223,6 +259,7 @@ async function boot() {
         ev.impacts.push(...e.impacts);
         ev.destroyed.push(...e.destroyed);
         ev.touchdowns.push(...(e.touchdowns ?? []));
+        ev.shots.push(...(e.shots ?? []));
       }
     }
     const look = ctl?.look ?? { yaw: 0, pitch: 0 };
@@ -246,13 +283,15 @@ async function boot() {
     if (ev.arrived.length) audio.chime();
     for (const d of ev.destroyed) audio.explode(d.rock.r);
     const L = state.laser;
-    const beamOn = !paused && !!L.firing;
-    if (!paused && ((L.overheated && !wasOverheated) || (beamOn && L.heat >= HEAT_WARN && wasHeat < HEAT_WARN))) audio.warn();
+    for (const sh of ev.shots) {
+      audio.zap(L.heat);
+      if (sh.hit) audio.tick();
+    }
+    if (!paused && ((L.overheated && !wasOverheated) || (L.heat >= HEAT_WARN && wasHeat < HEAT_WARN))) audio.warn();
     wasOverheated = L.overheated;
     wasHeat = L.heat;
     for (const td of ev.touchdowns) audio.touchdown(td);
     updateHoverAudio(ctl);
-    audio.laser({ firing: beamOn, heat: L.heat, onRock: beamOn && !!L.hit });
     audio.update({
       thrust: !!(ctl?.thrust && !ctl?.brake),
       boost: !!ctl?.boost,
@@ -281,8 +320,11 @@ async function boot() {
 
   function saveStatusText() {
     const s = store.status;
-    if (s.server === "ok") return s.lastSavedAt ? `saved ${new Date(s.lastSavedAt).toLocaleTimeString()}` : "save: ok";
-    return `server ${s.server}: saving locally`;
+    if (s.storage === "unavailable") return "storage unavailable — export your save!";
+    if (!s.lastSavedAt) return "not saved yet";
+    const t = new Date(s.lastSavedAt);
+    const hhmm = `${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}`;
+    return `saved in this browser · ${hhmm}`;
   }
 
   window.__lightyear = {
@@ -293,6 +335,7 @@ async function boot() {
     get started() { return started; },
     get readOnly() { return readOnly; },
     sim,
+    asteroids, // for automated tests
     input,
     hud,
     audio,

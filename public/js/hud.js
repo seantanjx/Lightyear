@@ -2,7 +2,7 @@
 // through actions.setTarget).
 import { BODIES, BODY_BY_ID, C_KM_S, FIELD_BY_ID, KM_PER_AU, R_EARTH, STAR_LIST } from "./data.js";
 import { fromFieldLocal, profileOf } from "./asteroids.js";
-import { TOUCH_HS, TOUCH_SLOPE, TOUCH_VS, angleTo, fieldsNear, forwardOf, relFrom, relTo, surfaceDistance } from "./sim.js";
+import { TOUCH_HS, TOUCH_SLOPE, TOUCH_VS, angleTo, fieldsNear, forwardOf, pulsesFor, relFrom, relTo, targetOf } from "./sim.js";
 import { gravityOf, landable } from "./terrain.js";
 import { len, scale } from "./vec.js";
 import * as fmt from "./format.js";
@@ -13,13 +13,15 @@ const WARN = "#ffb35c";
 const INK = "#e2ebf8";
 const NEAR_COUNT = 10;
 const FIELD_MARKER_KM = 2e6;
+const NAV_FIELDS = 5;
+const KICK_S = 0.22; // reticle flash after each laser pulse
 const SPEED_BAR_MAX = Math.log10(1e11 * C_KM_S); // bar spans 1 km/s .. 10^11 c
 const DOM_MS = 100;
 const ARRIVAL_MS = 6000;
 const LADDER_ALT_KM = 2; // the touchdown ladder appears below this altitude
 export const GEAR_ALT_KM = 0.6; // legs extend below this altitude (audio cue lives in main.js)
 const LIMITS = { vs: TOUCH_VS, hs: TOUCH_HS, slope: TOUCH_SLOPE };
-const HINT_CRUISE = "Esc pause · Tab target · Space/LMB mine · N nav · H hide HUD";
+const HINT_CRUISE = "Esc pause · Tab target · Space/LMB fire · N nav · H hide HUD";
 const HINT_HOVER = "W/S fwd/back · mouse ↕ climb/descend · Q/E strafe · X hover hold · Shift fast";
 
 export const CONTROLS = [
@@ -30,7 +32,7 @@ export const CONTROLS = [
   ["A D · ← →", "yaw"],
   ["↑ ↓", "pitch (↑ nose up)"],
   ["Q E", "roll"],
-  ["LMB / Space (hold)", "fire mining laser"],
+  ["LMB / Space", "fire a laser pulse (one per press)"],
   ["F (hold)", "auto-align on target"],
   ["Tab / ⇧Tab", "next / previous target"],
   ["Right-drag / Alt", "free look"],
@@ -54,6 +56,8 @@ export const CONTROLS = [
 
 const $ = (id) => document.getElementById(id);
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+// Ambient belts (main, Kuiper) have no drive limit: an "asteroid belt", not a debris field.
+const isBelt = (field) => field.shape === "belt" || !Number.isFinite(profileOf(field).cap);
 
 function controlsTable(el) {
   const dl = document.createElement("dl");
@@ -87,6 +91,7 @@ export function createHud({ overlay, actions, onSetting }) {
   let flashTimer = 0;
   let prevMode = "cruise";
   let pings = []; // { t0, n } rock-destroyed pings near the reticle
+  let kicks = []; // { t0, hit } laser pulses, for the reticle flash
   const cache = new Map(); // element -> last text, to skip redundant DOM writes
 
   function resize() {
@@ -126,7 +131,7 @@ export function createHud({ overlay, actions, onSetting }) {
     li.append(n, d);
     return { li, d };
   }
-  for (const list of [$("n-near"), $("n-star-list")]) {
+  for (const list of [$("n-near"), $("n-fields"), $("n-star-list")]) {
     list.addEventListener("click", (e) => {
       const li = e.target.closest("li");
       if (li) actions.setTarget(li.dataset.id);
@@ -135,6 +140,13 @@ export function createHud({ overlay, actions, onSetting }) {
   $("new-game").addEventListener("click", () => actions.newGame());
   $("pause-new").addEventListener("click", () => actions.newGame());
   $("resume").addEventListener("click", () => actions.resume());
+  $("export-save").addEventListener("click", () => actions.exportSave());
+  $("import-save").addEventListener("click", () => $("import-file").click());
+  $("import-file").addEventListener("change", (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = ""; // so choosing the same file again still fires
+    if (file) actions.importSave(file);
+  });
   $("start").addEventListener("click", () => actions.resume());
 
   for (const [id, key, read] of [
@@ -172,6 +184,15 @@ export function createHud({ overlay, actions, onSetting }) {
     box.append(el);
     while (box.children.length > 4) box.firstChild.remove();
     setTimeout(() => el.remove(), 4000);
+  }
+
+  // Toast, plus a line in the pause card (toasts sit behind the pause screen).
+  function notify(msg, kind = "info") {
+    toast(msg, kind);
+    const el = $("pause-msg");
+    el.textContent = msg;
+    el.className = `small pause-msg ${kind}`;
+    el.hidden = false;
   }
 
   function flashImpact() {
@@ -279,12 +300,12 @@ export function createHud({ overlay, actions, onSetting }) {
   // Place a two-line label near (x, y) without overlapping earlier labels. Returns false if no room.
   function label(placed, x, y, half, line1, line2, color, big) {
     const f1 = `${big ? 700 : 600} ${big ? 13 : 11}px ${MONO}`;
-    const f2 = `10px ${MONO}`;
+    const f2 = `11px ${MONO}`;
     ctx.font = f1;
     const w1 = ctx.measureText(line1).width;
     ctx.font = f2;
     const w = Math.max(w1, ctx.measureText(line2).width) + 2;
-    const h = 26;
+    const h = 28;
     const cands = [
       [x + half + 6, y - 13],
       [x - half - 6 - w, y - 13],
@@ -299,7 +320,7 @@ export function createHud({ overlay, actions, onSetting }) {
       ctx.textBaseline = "top";
       ctx.textAlign = "left";
       textWithHalo(line1, lx, ly, f1, color);
-      textWithHalo(line2, lx, ly + 13, f2, "rgba(190,205,225,0.9)");
+      textWithHalo(line2, lx, ly + 14, f2, "rgba(190,205,225,0.9)");
       return true;
     }
     return false;
@@ -345,7 +366,7 @@ export function createHud({ overlay, actions, onSetting }) {
     ctx.textBaseline = "top";
     ctx.textAlign = "center";
     textWithHalo(text, bx + w / 2, by, `700 12px ${MONO}`, ACCENT);
-    textWithHalo(sub, bx + w / 2, by + 14, `10px ${MONO}`, "rgba(190,205,225,0.9)");
+    textWithHalo(sub, bx + w / 2, by + 14, `11px ${MONO}`, "rgba(190,205,225,0.9)");
     ctx.textAlign = "left";
   }
 
@@ -375,29 +396,81 @@ export function createHud({ overlay, actions, onSetting }) {
     ctx.textBaseline = "alphabetic";
     ctx.textAlign = "left";
 
-    const hit = L.firing ? L.hit : null;
+    // Reticle kick: a ring that snaps outward and a bright core on each pulse.
+    kicks = kicks.filter((k) => now - k.t0 < KICK_S);
+    for (const k of kicks) {
+      const a = (now - k.t0) / KICK_S;
+      ctx.globalAlpha = (1 - a) * 0.9;
+      ctx.strokeStyle = k.hit ? "#ffffff" : ACCENT;
+      ctx.lineWidth = 2.5 * (1 - a) + 1;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 8 + 24 * a, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = "#ffffff";
+      ctx.beginPath();
+      ctx.arc(cx, cy, 4 * (1 - a), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    // Lock ring: what the nose is on. Breakable rocks get one pip per pulse still needed
+    // (filled = pulses landed); rocks needing more than MAX_PIPS pulses fall back to an arc.
+    const hit = L.hit;
     if (hit) {
       const R = 26;
       const color = hit.breakable ? ACCENT : DANGER;
-      ctx.lineWidth = 3;
-      ctx.strokeStyle = "rgba(2,5,12,0.55)";
-      ctx.beginPath();
-      ctx.arc(cx, cy, R, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.strokeStyle = color;
-      ctx.beginPath();
-      if (hit.breakable) {
-        const p = clamp(L.progress, 0, 1);
-        ctx.arc(cx, cy, R, -Math.PI / 2, -Math.PI / 2 + p * Math.PI * 2);
-      } else {
+      const TAU = Math.PI * 2;
+      const top = -Math.PI / 2;
+      let sub;
+      if (!hit.breakable) {
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = "rgba(2,5,12,0.55)";
+        ctx.beginPath();
+        ctx.arc(cx, cy, R, 0, TAU);
+        ctx.stroke();
+        ctx.strokeStyle = color;
         ctx.setLineDash([6, 6]);
-        ctx.arc(cx, cy, R, 0, Math.PI * 2);
+        ctx.beginPath();
+        ctx.arc(cx, cy, R, 0, TAU);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        sub = "TOO MASSIVE";
+      } else {
+        const p = clamp(L.progress, 0, 1);
+        const need = pulsesFor(hit.rock.r);
+        const n = fmt.pipCount(need);
+        if (n) {
+          const filled = Math.round(p * n);
+          const gap = n > 1 ? Math.min(0.12, (TAU / n) * 0.3) : 0;
+          const seg = TAU / n;
+          for (const [lw, dark] of [[5, true], [3, false]]) {
+            for (let i = 0; i < n; i++) {
+              const a0 = top + i * seg + gap / 2;
+              const a1 = top + (i + 1) * seg - gap / 2;
+              if (dark) ctx.strokeStyle = "rgba(2,5,12,0.55)";
+              else ctx.strokeStyle = i < filled ? ACCENT : "rgba(226,235,248,0.28)";
+              ctx.lineWidth = lw;
+              ctx.beginPath();
+              ctx.arc(cx, cy, R, a0, a1);
+              ctx.stroke();
+            }
+          }
+          sub = `${filled}/${n} pulses`;
+        } else {
+          ctx.lineWidth = 3;
+          ctx.strokeStyle = "rgba(2,5,12,0.55)";
+          ctx.beginPath();
+          ctx.arc(cx, cy, R, 0, TAU);
+          ctx.stroke();
+          ctx.strokeStyle = ACCENT;
+          ctx.beginPath();
+          ctx.arc(cx, cy, R, top, top + p * TAU);
+          ctx.stroke();
+          sub = `${Math.round(p * 100)}% · ${Number.isFinite(need) ? need : "?"} pulses`;
+        }
       }
-      ctx.stroke();
-      ctx.setLineDash([]);
       const tx = cx + R + 10;
       textWithHalo(fmt.range(hit.dist), tx, cy - 2, `600 12px ${MONO}`, INK);
-      const sub = hit.breakable ? `mining ${Math.round(clamp(L.progress, 0, 1) * 100)}%` : "TOO MASSIVE";
       textWithHalo(sub, tx, cy + 13, `700 11px ${MONO}`, color);
     }
 
@@ -499,11 +572,12 @@ export function createHud({ overlay, actions, onSetting }) {
     const ship = state.ship;
     const focal = H / 2 / Math.tan(((renderer.fov ?? 65) * Math.PI) / 360);
     const placed = [...obstacles];
-    const target = BODY_BY_ID[state.targetId];
+    const target = targetOf(state.targetId);
     const now = extra.now;
 
-    // Target first, so its label gets priority.
-    const tEntry = near.all.get(target.id);
+    // Target first, so its label gets priority. A field target is marked at its centre, with
+    // the distance to its boundary.
+    const tEntry = entryFor(near, ship, target);
     const tp = renderer.project(tEntry.rel);
     const items = [];
     if (tp.onScreen && !tp.behind) {
@@ -511,7 +585,7 @@ export function createHud({ overlay, actions, onSetting }) {
       items.push({ b: target, p: tp, half, entry: tEntry, isTarget: true });
     }
     for (const e of near.top) {
-      if (e.b === target) continue;
+      if (e.b === target.body) continue;
       const p = renderer.project(e.rel);
       if (!p.onScreen || p.behind) continue;
       const half = clamp((e.b.radius / Math.max(e.dist + e.b.radius, 1)) * focal + 6, 8, 70);
@@ -543,10 +617,8 @@ export function createHud({ overlay, actions, onSetting }) {
       const pulse = it.isTarget ? 0.8 + 0.2 * Math.sin(now * 4) : 1;
       ctx.globalAlpha = pulse;
       if (it.isTarget) {
-        ctx.shadowColor = "rgba(120,230,255,0.9)";
-        ctx.shadowBlur = 10;
+        bracket(it.p.x, it.p.y, it.half + 4, Math.max(8, it.half * 0.4), 5, "rgba(2,5,12,0.55)");
         bracket(it.p.x, it.p.y, it.half + 4, Math.max(8, it.half * 0.4), 2.5, ACCENT);
-        ctx.shadowBlur = 0;
         ctx.globalAlpha = 1;
         ctx.fillStyle = ACCENT;
         ctx.beginPath();
@@ -569,7 +641,7 @@ export function createHud({ overlay, actions, onSetting }) {
 
     // Nearest asteroid field within range (unless we are inside one).
     if (!ship.field) {
-      const f = fieldsNear(ship, FIELD_MARKER_KM).find((x) => x.distance > 0);
+      const f = fieldsNear(ship, FIELD_MARKER_KM).find((x) => x.distance > 0 && x.field.shape !== "belt" && `field:${x.field.id}` !== target.id);
       if (f) {
         const rel = relFrom(ship, f.field.sys, fromFieldLocal(f.field, [0, 0, 0]));
         const p = renderer.project(rel);
@@ -632,6 +704,14 @@ export function createHud({ overlay, actions, onSetting }) {
     }
   }
 
+  // Distance entry for any target: bodies come from the precomputed list, fields are computed
+  // here (rel = to the field centre, dist = to its boundary).
+  function entryFor(near, ship, target) {
+    if (target.kind === "body") return near.all.get(target.id);
+    const rel = relTo(ship, target);
+    return { b: target, rel, dist: Math.max(0, len(rel) - target.radius) };
+  }
+
   // --- nearby bodies ---------------------------------------------------------------------
   function computeNear(state) {
     const ship = state.ship;
@@ -649,6 +729,7 @@ export function createHud({ overlay, actions, onSetting }) {
 
   // --- DOM panels (10 Hz) -----------------------------------------------------------------
   let nearKey = "";
+  let fieldsKey = "";
   let obstacles = []; // rects of visible HUD panels; labels avoid them
   function measureObstacles() {
     obstacles = ["target", "speed", "lander", "nav", "arrival"]
@@ -693,15 +774,18 @@ export function createHud({ overlay, actions, onSetting }) {
 
   function updateDom(state, near, renderer, extra) {
     const ship = state.ship;
-    const target = BODY_BY_ID[state.targetId];
-    const te = near.all.get(target.id);
+    const target = targetOf(state.targetId);
+    const te = entryFor(near, ship, target);
+    const isField = target.kind === "field";
 
     setText($("t-name"), target.name);
-    setText($("t-kind"), `${target.type}${target.type === "star" ? "" : ` · ${target.system}`}`);
-    $("t-badge").hidden = !state.visited.has(target.id);
+    setText($("t-kind"), isField ? `debris field · ${BODY_BY_ID[target.sys]?.system ?? target.sys}` : `${target.body.type}${target.body.type === "star" ? "" : ` · ${target.body.system}`}`);
+    $("t-badge").hidden = isField || !state.visited.has(target.id);
     setText($("t-dist"), fmt.distance(te.dist));
     setText($("t-eta"), ship.speed > 0.01 ? fmt.duration(te.dist / ship.speed) : "—");
     setText($("t-angle"), fmt.angleDeg(angleTo(ship, target)));
+    $("t-note").hidden = !isField;
+    if (isField) setText($("t-note"), `drive held to ${fmt.driveCap(profileOf(target.field).cap)} inside`);
 
     const [v, unit] = fmt.speedParts(ship.speed);
     setText($("s-value"), v);
@@ -709,7 +793,9 @@ export function createHud({ overlay, actions, onSetting }) {
     setText($("s-sub"), fmt.speedSecondary(ship.speed));
     setText($("s-cmp"), fmt.compareSpeed(ship.speed) || " ");
     $("s-limit").hidden = !ship.limited;
-    $("s-field").hidden = !ship.field;
+    const fieldNow = ship.field ? FIELD_BY_ID[ship.field] : null;
+    $("s-field").hidden = !fieldNow;
+    if (fieldNow) setText($("s-field"), isBelt(fieldNow) ? "ASTEROID BELT" : "DEBRIS FIELD");
     const pct = (kmS) => `${clamp((Math.log10(Math.max(kmS, 1)) / SPEED_BAR_MAX) * 100, 0, 100)}%`;
     $("s-fill").style.width = pct(ship.speed);
     const capOk = Number.isFinite(ship.cap);
@@ -721,7 +807,7 @@ export function createHud({ overlay, actions, onSetting }) {
 
     // Nearby list: 10 nearest + the target if it is not among them.
     const rows = near.top.map((e) => e.b);
-    if (!rows.includes(target)) rows.push(target);
+    if (target.body && !rows.includes(target.body)) rows.push(target.body);
     const key = rows.map((b) => b.id).join();
     const list = $("n-near");
     if (key !== nearKey) {
@@ -734,6 +820,37 @@ export function createHud({ overlay, actions, onSetting }) {
       li.classList.toggle("active", b.id === state.targetId);
       li.classList.toggle("visited", state.visited.has(b.id));
       li.classList.toggle("landed", state.landed?.has(b.id) ?? false);
+    }
+    // Debris fields: the nearest few in this system (boundary distance), plus a targeted
+    // field that is further away.
+    const fl = fieldsNear(ship)
+      .filter((x) => x.field.shape === "sphere")
+      .slice(0, NAV_FIELDS);
+    if (isField && !fl.some((x) => x.field === target.field)) fl.push({ field: target.field, distance: te.dist });
+    const fkey = fl.map((x) => x.field.id).join();
+    const flist = $("n-fields");
+    if (fkey !== fieldsKey) {
+      fieldsKey = fkey;
+      flist.replaceChildren(
+        ...fl.map((x) => {
+          const li = document.createElement("li");
+          li.dataset.id = `field:${x.field.id}`;
+          const n = document.createElement("span");
+          n.className = "n";
+          n.textContent = x.field.name;
+          const dd = document.createElement("span");
+          dd.className = "d";
+          li.append(n, dd);
+          return li;
+        }),
+      );
+    }
+    $("n-fields-head").hidden = fl.length === 0;
+    const fdist = new Map(fl.map((x) => [`field:${x.field.id}`, x.distance]));
+    for (const li of flist.children) {
+      const dist = fdist.get(li.dataset.id);
+      setText(li.lastChild, dist < 0 ? "inside" : fmt.distance(dist));
+      li.classList.toggle("active", li.dataset.id === state.targetId);
     }
     for (const [id, { li, d }] of navRows) {
       setText(d, fmt.distance(near.all.get(id).dist));
@@ -770,6 +887,7 @@ export function createHud({ overlay, actions, onSetting }) {
     const mode = state.ship.mode;
     if (mode === "hover" && prevMode !== "hover") toast("HOVER MODE", "info");
     prevMode = mode;
+    for (const sh of ev.shots ?? []) kicks.push({ t0: extra.now, hit: !!sh.hit });
     for (const _ of ev.destroyed ?? []) {
       const live = pings.filter((p) => extra.now - p.t0 < 0.3).length;
       pings.push({ t0: extra.now, slot: Math.min(live, 3) });
@@ -777,8 +895,8 @@ export function createHud({ overlay, actions, onSetting }) {
     const f = state.ship.field;
     if (f && !prevField) {
       const field = FIELD_BY_ID[f];
-      const cap = field ? profileOf(field).cap : "?";
-      toast(`DEBRIS FIELD — drive held to ${cap} km/s, avoid the rocks`, "warn");
+      if (field && isBelt(field)) toast(`Entering the ${field.name.replace(/^Main/, "main")}`, "info");
+      else toast(`DEBRIS FIELD — drive held to ${field ? fmt.driveCap(profileOf(field).cap) : "?"}, avoid the rocks`, "warn");
     }
     prevField = f;
 
@@ -796,9 +914,13 @@ export function createHud({ overlay, actions, onSetting }) {
     update,
     resize,
     toast,
+    notify,
     syncSettings,
     showStart: (on) => ($("start").hidden = !on),
-    showPause: (on) => ($("pause").hidden = !on),
+    showPause(on) {
+      $("pause").hidden = !on;
+      if (on) $("pause-msg").hidden = true;
+    },
     setBanner(text, kind = "warn") {
       const b = $("banner");
       b.hidden = !text;
@@ -817,7 +939,10 @@ export function createHud({ overlay, actions, onSetting }) {
       prevField = null;
       prevMode = "cruise";
       pings = [];
+      kicks = [];
       nearKey = "";
+      fieldsKey = "";
+      $("pause-msg").hidden = true;
       $("arrival").hidden = true;
       $("toasts").replaceChildren();
     },

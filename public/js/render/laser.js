@@ -1,23 +1,24 @@
-// Mining laser visuals: twin beams from the nose emitters, contact hot spot + sparks, rock-destruction
-// effects. Everything that is not the beam itself (sparks, flashes, debris, dust, rock fragments) is
+// Mining laser visuals: one hitscan pulse per shot (a short, very bright bolt from each nose emitter to the contact
+// point, a muzzle flash, an impact flash and a spark burst), rock-destruction effects. Everything that is not the beam itself (sparks, flashes, debris, dust, rock fragments) is
 // anchored in WORLD space: particles keep a float64 origin in the system frame and are re-expressed
 // relative to the ship every frame (like every other body), so they stay put as the ship flies past.
 // All effects live in fixed pools; nothing is allocated per frame.
 import * as THREE from "three";
 import { fromFieldLocal } from "../asteroids.js";
-import { LASER_RANGE } from "../sim.js";
+import { LASER_PULSE_TIME } from "../sim.js";
 import { LASER_EMITTERS_M } from "./hullprofile.js";
-import { NOISE_GLSL } from "./shaders/noise.js";
 import { clamp } from "./util.js";
 
 const M = 0.001;
 
-// --- beam -----------------------------------------------------------------------------------
+// --- bolt -----------------------------------------------------------------------------------
+// A pulse is a bright streak that races from the emitter to the contact point (uHead) with its tail close behind
+// (uTail), both as fractions of the length, while everything fades out (uK).
 
 const BEAM_VERT = /* glsl */ `
 #include <common>
 #include <logdepthbuf_pars_vertex>
-attribute vec2 aP;                 // x along the beam 0..1, y across -1..1
+attribute vec2 aP;                 // x along the bolt 0..1, y across -1..1
 uniform vec3 uA, uB;               // emitter and contact point, camera-relative (km)
 uniform vec2 uW;                   // x: half width (km), y: minimum half width (px)
 uniform float uPxK;                // km per pixel per km of distance
@@ -25,7 +26,7 @@ varying vec2 vUv;
 void main() {
   vec3 P = mix(uA, uB, aP.x);
   vec3 axis = normalize(uB - uA);
-  vec3 side = cross(axis, uA);     // the camera sits at the origin, so this is constant along the beam
+  vec3 side = cross(axis, uA);     // the camera sits at the origin, so this is constant along the bolt
   side = length(side) > 1e-9 ? normalize(side) : vec3(0.0, 1.0, 0.0);
   float w = max(uW.x, length(P) * uPxK * uW.y);
   vUv = aP;
@@ -36,25 +37,19 @@ void main() {
 const BEAM_FRAG = /* glsl */ `
 #include <common>
 #include <logdepthbuf_pars_fragment>
-uniform float uTime, uLen, uK, uHeat, uSeed;
+uniform float uLen, uK, uHeat, uHead, uTail;
 varying vec2 vUv;
-${NOISE_GLSL}
 void main() {
   #include <logdepthbuf_fragment>
   float y = abs(vUv.y);
-  float xs = vUv.x * uLen;                                                   // km from the muzzle
-  float n = vnoise(vec3(xs * 2.2 - uTime * 30.0, vUv.y * 2.5, uTime * 2.0 + uSeed));
-  float n2 = vnoise(vec3(xs * 9.0 - uTime * 90.0, vUv.y * 5.0, 9.0 + uTime));
-  float flick = 0.82 + 0.18 * sin(uTime * 97.0 + uSeed * 5.0) + 0.14 * (n2 - 0.5);
-  float core = exp(-y * y * 50.0);
-  float mid = exp(-y * y * 7.0);
-  float halo = exp(-y * 2.6) * (1.0 - smoothstep(0.6, 1.0, y));
-  vec3 col = vec3(1.0, 0.98, 0.94) * core * 3.2
-           + vec3(0.25, 0.80, 1.0) * (mid * 1.0 + halo * 0.7 * (0.6 + 0.8 * n));
-  float arc = pow(max(0.0, 1.0 - abs(vUv.y - (n2 - 0.5) * 1.3) * 7.0), 3.0);   // electric filaments
-  col += vec3(0.55, 0.92, 1.0) * arc * 0.9;
-  col *= flick * uK * smoothstep(0.0, 0.003, xs);
-  col = mix(col, col * vec3(1.0, 0.82, 0.68), uHeat * 0.5);                  // warms as the emitters heat
+  float xs = vUv.x;
+  float seg = smoothstep(uTail - 0.02, uTail + 0.03, xs) * (1.0 - smoothstep(uHead - 0.015, uHead, xs));
+  float lead = exp(-max(uHead - xs, 0.0) * 18.0);                          // brightest at the leading edge
+  float core = exp(-y * y * 40.0);
+  float mid = exp(-y * y * 6.0);
+  vec3 col = vec3(1.0, 0.97, 0.92) * core * 6.0 + vec3(0.25, 0.80, 1.0) * mid * 1.6;
+  col *= seg * (0.45 + 0.55 * lead) * uK * smoothstep(0.0, 0.003 / max(uLen, 1e-3), xs);
+  col = mix(col, col * vec3(1.0, 0.82, 0.68), uHeat * 0.5);                // warms as the emitters heat
   gl_FragColor = vec4(col, 1.0);
 }`;
 
@@ -178,16 +173,16 @@ const _p = new THREE.Vector3(), _s = new THREE.Vector3(), _ax = new THREE.Vector
 export function createLaser(R, { ship, asteroids, rig }) {
   const scene = R.scene;
 
-  // Beams: one ribbon per emitter.
+  // Bolts: one ribbon per emitter, shown for LASER_PULSE_TIME after each shot.
   const beamGeo = new THREE.BufferGeometry();
   beamGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(12), 3));
   beamGeo.setAttribute("aP", new THREE.BufferAttribute(new Float32Array([0, -1, 0, 1, 1, -1, 1, 1]), 2));
   beamGeo.setIndex([0, 1, 2, 2, 1, 3]);
-  const beams = LASER_EMITTERS_M.map((_, i) => {
+  const beams = LASER_EMITTERS_M.map(() => {
     const mat = new THREE.ShaderMaterial({
       uniforms: {
-        uA: { value: new THREE.Vector3() }, uB: { value: new THREE.Vector3(0, 0, -1) }, uW: { value: new THREE.Vector2(0.0016, 4.5) },
-        uPxK: { value: 0.002 }, uTime: { value: 0 }, uLen: { value: 1 }, uK: { value: 0 }, uHeat: { value: 0 }, uSeed: { value: i * 3.7 },
+        uA: { value: new THREE.Vector3() }, uB: { value: new THREE.Vector3(0, 0, -1) }, uW: { value: new THREE.Vector2(0.0012, 4.5) },
+        uPxK: { value: 0.002 }, uLen: { value: 1 }, uK: { value: 0 }, uHeat: { value: 0 }, uHead: { value: 1 }, uTail: { value: 0 },
       },
       vertexShader: BEAM_VERT, fragmentShader: BEAM_FRAG,
       blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, side: THREE.DoubleSide,
@@ -199,9 +194,11 @@ export function createLaser(R, { ship, asteroids, rig }) {
     scene.add(mesh);
     return mesh;
   });
+  // The latest pulse: contact point as an absolute system-frame position (it must not follow the ship), and its age.
+  const pulse = { age: Infinity, ox: 0, oy: 0, oz: 0, sys: null };
 
-  // Fixed glows: muzzle x2, contact halo, contact core.
-  const fixed = pointsObject(4, pointsMaterial(GLOW_FRAG, true, 5, 110), 8);
+  // Fixed glows: the two emitter lenses (heat colour + muzzle flash).
+  const fixed = pointsObject(2, pointsMaterial(GLOW_FRAG, true, 5, 110), 8);
   scene.add(fixed.obj);
   fixed.obj.visible = false;
 
@@ -212,6 +209,7 @@ export function createLaser(R, { ship, asteroids, rig }) {
 
   // Light cast on the rock at the contact point. Created up front so the light count never changes.
   const hitLight = new THREE.PointLight(0xff8a40, 0, 0.7, 2);
+  hitLight.position.set(0, 0, -1);
   scene.add(hitLight);
 
   // Rock fragments: two shape variants, fixed pools, compacted every frame.
@@ -235,7 +233,7 @@ export function createLaser(R, { ship, asteroids, rig }) {
   const fvar = new Uint8Array(FRAG_MAX);
   let fhead = 0;
 
-  let beamK = 0, sparkAcc = 0, time = 0;
+  let lightKick = 0;
 
   function dirRand(out) {
     let x, y, z, l;
@@ -326,7 +324,6 @@ export function createLaser(R, { ship, asteroids, rig }) {
       const sp = state.ship;
       const dt = Math.min(frame.dt || 1 / 60, 0.1);
       const L = state.laser;
-      time = frame.time;
       const off = R.rig.camOff;
       if (sp.sys !== fxSys) { glow.clear(); dust.clear(); fage.fill(1e9); fxSys = sp.sys; }
 
@@ -340,78 +337,74 @@ export function createLaser(R, { ship, asteroids, rig }) {
       for (const m of [glow.mat, dust.mat, fixed.obj.material]) m.uniforms.uFocal.value = focal;
       dust.mat.uniforms.uTint.value.set(R.light.color.r, R.light.color.g, R.light.color.b).multiplyScalar(clamp(R.light.radiance, 0.15, 2) * 0.4);
 
-      const firing = !!(L && L.firing);
       const heat = L ? L.heat : 0;
-      beamK += clamp((firing ? 1 : 0) - beamK, -dt * 18, dt * 14);
-      ship.setLaserHeat(heat, firing);
-
       _fwd.set(0, 0, -1).applyQuaternion(rig.shipQ);
-      const hit = firing ? L.hit : null;
 
-      // Beam end (ship-relative): the contact point, or full range straight ahead.
-      let bx, by, bz;
-      if (hit) { bx = hit.point[0]; by = hit.point[1]; bz = hit.point[2]; }
-      else { bx = _fwd.x * LASER_RANGE; by = _fwd.y * LASER_RANGE; bz = _fwd.z * LASER_RANGE; }
+      // New shots: start a pulse; flash and spark burst where it lands.
+      for (const shot of frame.events?.shots ?? []) {
+        const px = shot.point[0], py = shot.point[1], pz = shot.point[2];
+        pulse.age = 0; pulse.sys = sp.sys;
+        pulse.ox = sp.pos[0] + px; pulse.oy = sp.pos[1] + py; pulse.oz = sp.pos[2] + pz;
+        if (!shot.hit) continue;
+        const d = Math.hypot(px, py, pz);
+        const nudge = Math.max(0.004, d * 0.002);                       // towards the ship, so the rock does not swallow the sprites
+        const nx = sp.pos[0] + px - _fwd.x * nudge, ny = sp.pos[1] + py - _fwd.y * nudge, nz = sp.pos[2] + pz - _fwd.z * nudge;
+        const spot = Math.max(0.006, d * pxK * 11);                     // ~11 px, never smaller than 6 m
+        const sparkScale = clamp(d * 0.03, 0.012, 0.6);                 // spray radius (km) that reads at this distance
+        const hard = shot.hit.breakable ? 1 : 0.6;
+        glow.spawn(nx, ny, nz, 0, 0, 0, 0.13, spot * 3.2, spot * 1.4, 7, 6, 4.4, 1, 3, 1.2, 0.5, 0, 0);       // white-hot flash
+        glow.spawn(nx, ny, nz, 0, 0, 0, 0.30, spot * 2.2, spot * 3.4, 2.4, 0.9, 0.25, 0.9, 0.5, 0.1, 0.02, 0, 0); // orange bloom
+        const n = shot.hit.breakable ? 34 : 22;
+        for (let i = 0; i < n; i++) {
+          dirRand(_ax);
+          _ax.addScaledVector(_fwd, -1.7).normalize();
+          const life = 0.25 + 0.6 * Math.random();
+          const v = sparkScale * (0.6 + 1.8 * Math.random()) / life * hard;
+          const hot = Math.random();
+          glow.spawn(nx, ny, nz, _ax.x * v, _ax.y * v, _ax.z * v, life,
+            sparkScale * 0.035, sparkScale * 0.015, 3.6 + hot, 2.2 + hot * 1.2, 0.8 + hot * 0.8, 1, 1.0, 0.2, 0.03, 0, 1.2);
+        }
+        lightKick = Math.max(lightKick, 0.05 * clamp(d / 8, 0.25, 4));
+        hitLight.position.set(nx - sp.pos[0] - off.x, ny - sp.pos[1] - off.y, nz - sp.pos[2] - off.z);
+      }
+      if (sp.sys !== pulse.sys) pulse.age = Infinity;
+      pulse.age += dt;
+      const a = pulse.age / LASER_PULSE_TIME;
+      const live = a < 1;
+      const flash = live ? 1 - a : 0;
+      ship.setLaserHeat(heat, flash > 0.3);
 
+      // Bolt end: the stored contact point, ship-relative again.
+      const bx = pulse.ox - sp.pos[0], by = pulse.oy - sp.pos[1], bz = pulse.oz - sp.pos[2];
+      const head = clamp(a / 0.55, 0, 1), tail = clamp(a / 0.55 - 0.5, 0, 1);   // a streak half the path long racing to the target
       for (let i = 0; i < 2; i++) {
         const mesh = beams[i];
-        // Emitter (ship-relative -> scene).
         const e = LASER_EMITTERS_M[i];
         _e.set(e[0] * M, e[1] * M, e[2] * M).applyQuaternion(rig.shipQ);
         const u = mesh.material.uniforms;
         u.uA.value.set(_e.x - off.x, _e.y - off.y, _e.z - off.z);
         u.uB.value.set(bx - off.x, by - off.y, bz - off.z);
         u.uLen.value = u.uB.value.distanceTo(u.uA.value);
-        u.uTime.value = time % 1000;
-        u.uK.value = beamK;
+        u.uK.value = flash ** 1.5;   // fast fade
+        u.uHead.value = head; u.uTail.value = tail;
         u.uHeat.value = heat;
         u.uPxK.value = pxK;
-        mesh.visible = beamK > 0.01;
+        mesh.visible = live;
 
-        // Muzzle glow: dull blue-grey when cold, red-orange as the laser heats, bright white-cyan while firing.
+        // Lens glow: dull blue-grey when cold, red-orange as the laser heats; a white-cyan muzzle flash on each shot.
         const h2 = heat * heat;
-        const f = firing ? 0.8 + 0.2 * Math.sin(time * 60 + i * 2) : 0;
+        const f = flash * flash;
         const mx = _e.x - off.x, my = _e.y - off.y, mz = _e.z - off.z;
-        const msize = Math.min(0.0030 + 0.0025 * heat + 0.002 * f, Math.hypot(mx, my, mz) * pxK * 30);   // never more than ~30 px
+        const msize = Math.min(0.0030 + 0.0025 * heat + 0.004 * f, Math.hypot(mx, my, mz) * pxK * 34);   // never more than ~34 px
         const dim = 1 - R.rig.eased * 0.85;                                                            // the dash hides the emitters in first person
         setFixed(i, mx, my, mz, msize,
-          (0.04 + 1.6 * h2 + f * (1.1 - h2 * 0.6)) * dim, (0.07 + 0.34 * h2 * h2 + f * (1.5 - h2)) * dim, (0.10 + 0.04 * h2 + f * (1.8 - 1.6 * h2)) * dim,
-          heat > 0.02 || firing ? 1 : 0.25);
+          (0.04 + 1.6 * h2 + f * (1.6 - h2 * 0.6)) * dim, (0.07 + 0.34 * h2 * h2 + f * (2.2 - h2)) * dim, (0.10 + 0.04 * h2 + f * (2.6 - 1.6 * h2)) * dim,
+          heat > 0.02 || live ? 1 : 0.25);
       }
 
-      // Contact: hot spot, sparks, light.
-      let lightI = 0;
-      if (hit) {
-        const d = Math.hypot(bx, by, bz);
-        const sparkScale = clamp(d * 0.03, 0.012, 0.6);                 // spray radius (km) that reads at this distance
-        const spotSize = Math.max(0.006, d * pxK * 11);                 // ~11 px halo, never smaller than 6 m
-        const fl = 0.8 + 0.2 * Math.sin(time * 71) + 0.1 * Math.sin(time * 133);
-        // Nudge the sprites towards the ship so the rock does not swallow half of them.
-        const nx = bx - _fwd.x * Math.max(0.004, d * 0.002), ny = by - _fwd.y * Math.max(0.004, d * 0.002), nz = bz - _fwd.z * Math.max(0.004, d * 0.002);
-        const prog = hit.breakable ? L.progress : 0.3;
-        setFixed(2, nx - off.x, ny - off.y, nz - off.z, spotSize * (1.5 + 0.8 * prog) * fl, 2.2, 0.8 + 0.7 * prog, 0.25, 1);
-        setFixed(3, nx - off.x, ny - off.y, nz - off.z, spotSize * 0.55 * fl, 6, 5, 3.6, 1);
-        lightI = 0.012 * fl * (0.6 + 0.8 * prog) * clamp(d / 8, 0.25, 4);
-        hitLight.position.set(nx - off.x, ny - off.y, nz - off.z);
-
-        // Sparks spray back off the surface: towards the ship with a wide cone.
-        sparkAcc += dt * (hit.breakable ? 120 : 170);
-        while (sparkAcc >= 1) {
-          sparkAcc -= 1;
-          dirRand(_ax);
-          _ax.addScaledVector(_fwd, -1.7).normalize();
-          const life = 0.3 + 0.6 * Math.random();
-          const v = sparkScale * (0.6 + 1.6 * Math.random()) / life;
-          const hot = Math.random();
-          glow.spawn(sp.pos[0] + nx, sp.pos[1] + ny, sp.pos[2] + nz, _ax.x * v, _ax.y * v, _ax.z * v, life,
-            sparkScale * 0.03, sparkScale * 0.015, 3.6 + hot, 2.2 + hot * 1.2, 0.8 + hot * 0.8, 1, 1.0, 0.2, 0.03, 0, 1.2);
-        }
-      } else {
-        setFixed(2, 0, 0, 0, -1, 0, 0, 0, 0);
-        setFixed(3, 0, 0, 0, -1, 0, 0, 0, 0);
-        sparkAcc = 0;
-      }
-      hitLight.intensity += (lightI - hitLight.intensity) * Math.min(1, dt * 25);
+      // Light cast on the rock at the contact point: a kick per shot that dies away quickly.
+      lightKick *= Math.exp(-dt * 14);
+      hitLight.intensity = lightKick;
       fixed.obj.visible = true;
       fixed.geo.attributes.position.needsUpdate = fixed.geo.attributes.aSize.needsUpdate = fixed.geo.attributes.aColor.needsUpdate = true;
 

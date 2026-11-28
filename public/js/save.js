@@ -1,13 +1,13 @@
-// Persistence. The server's data/save.json is the source of truth (it survives clearing the
-// browser's site data and a reboot). localStorage is only a write-through cache so a save
-// made while the server was unreachable is not lost, and is pushed back on the next load.
+// Persistence, entirely in the browser: the save lives in localStorage. There is no server.
+// Clearing the site's data (or the browser cache, in some browsers) deletes it, so the player
+// can export the save to a file and import it back (also how an old server save is brought over).
+// We ask for persistent storage so the browser doesn't evict it under storage pressure.
 
-const URL = "/api/state";
 const LOCAL_KEY = "lightyear.save";
 
-export const status = { server: "unknown", lastSavedAt: null };
+export const status = { storage: "unknown", lastSavedAt: null, persistent: false };
 
-function readLocal() {
+function read() {
   try {
     return JSON.parse(localStorage.getItem(LOCAL_KEY));
   } catch {
@@ -15,74 +15,66 @@ function readLocal() {
   }
 }
 
-async function fetchServer() {
-  const ctl = new AbortController();
-  const t = setTimeout(() => ctl.abort(), 3000);
+function write(save) {
   try {
-    const r = await fetch(URL, { signal: ctl.signal });
-    status.server = "ok";
-    if (r.status === 204) return null;
-    if (!r.ok) throw new Error(`HTTP ${r.status}`);
-    return await r.json();
-  } catch (e) {
-    status.server = "offline";
-    return null;
-  } finally {
-    clearTimeout(t);
+    localStorage.setItem(LOCAL_KEY, JSON.stringify(save));
+    status.storage = "ok";
+    status.lastSavedAt = save.saved_at;
+    return true;
+  } catch {
+    status.storage = "unavailable"; // private mode, storage disabled or full
+    return false;
   }
 }
-
-const newer = (a, b) => (Date.parse(a?.saved_at) || 0) > (Date.parse(b?.saved_at) || 0);
 
 export async function load() {
-  const server = await fetchServer();
-  const local = readLocal();
-  if (local && newer(local, server)) {
-    if (status.server === "ok") await push(local);
-    return local;
-  }
-  if (server) status.lastSavedAt = server.saved_at;
-  return server;
-}
-
-async function push(save) {
   try {
-    const r = await fetch(URL, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(save),
-    });
-    status.server = r.ok ? "ok" : "error";
-    if (r.ok) status.lastSavedAt = save.saved_at;
+    status.persistent = (await navigator.storage?.persisted?.()) || (await navigator.storage?.persist?.()) || false;
   } catch {
-    status.server = "offline";
+    status.persistent = false;
   }
+  const save = read();
+  status.storage = save ? "ok" : status.storage === "unknown" ? "empty" : status.storage;
+  if (save) status.lastSavedAt = save.saved_at ?? null;
+  return save;
 }
 
 export async function save(save) {
-  try {
-    localStorage.setItem(LOCAL_KEY, JSON.stringify(save));
-  } catch {
-    /* storage full or disabled: the server copy still counts */
-  }
-  await push(save);
+  write(save);
 }
 
-// For page unload: fetch() may be cancelled, a beacon is not.
+// For page unload: localStorage writes are synchronous, so this is the same as save().
 export function saveBeacon(save) {
-  try {
-    localStorage.setItem(LOCAL_KEY, JSON.stringify(save));
-  } catch {}
-  try {
-    navigator.sendBeacon(URL, new Blob([JSON.stringify(save)], { type: "application/json" }));
-  } catch {}
+  write(save);
 }
 
 export async function reset() {
-  localStorage.removeItem(LOCAL_KEY);
   try {
-    await fetch(URL, { method: "DELETE" });
+    localStorage.removeItem(LOCAL_KEY);
   } catch {}
+  status.lastSavedAt = null;
+}
+
+// Download the save as a JSON file.
+export function exportSave(save) {
+  const blob = new Blob([JSON.stringify(save, null, 2)], { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `lightyear-save-${(save.saved_at ?? new Date().toISOString()).slice(0, 10)}.json`;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+}
+
+// Read a save file chosen by the player. Resolves to the parsed save object; throws on a file
+// that isn't a Lightyear save. The caller migrates it with sim.fromSave and writes it back.
+export async function importSaveFile(file) {
+  const save = JSON.parse(await file.text());
+  if (!save || typeof save !== "object" || !Number.isFinite(save.schema_version)) {
+    throw new Error("Not a Lightyear save file");
+  }
+  return save;
 }
 
 // --- device-local settings (not part of the game save) -------------------------------

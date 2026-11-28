@@ -31,6 +31,7 @@ uniform vec3 uSun;              // star colour * radiance
 uniform vec3 uColor;            // body.color (linear)
 uniform int uKind;
 uniform float uSeed, uTime, uStorm, uRadiusKm;
+uniform float uQ;               // quality 0..1: scales the fbm / relief / crater octave budget (1 = all)
 uniform vec4 uAtmo;             // rgb, density
 varying vec3 vObj;
 varying vec3 vV;
@@ -45,8 +46,9 @@ float gDet;    // detail grain from relief(), -1..1, for albedo variation up clo
 // loop ends early (and costs nothing) wherever the planet is small on screen; up close more octaves run.
 float fbmG(vec3 p, float f0, int octs, float gain) {
   float a = 0.5, s = 0.0, f = f0;
+  int lim = max(min(octs, 3), int(float(octs) * uQ + 0.5));   // the first (continent-scale) octaves always run
   for (int i = 0; i < 12; i++) {
-    if (i >= octs || f > gFmax) break;
+    if (i >= lim || f > gFmax) break;
     float fade = 1.0 - smoothstep(0.09, 0.3, f * gFw);
     if (fade <= 0.0) break;
     // The first octaves stay value noise: gradient noise has no low-frequency energy, and the continent /
@@ -63,8 +65,9 @@ float fbmL(vec3 p, float f0, int octs) { return fbmG(p, f0, octs, 0.5); }
 // gFmax). ridged > 0.5 gives creased mountain/ridge profiles. Also leaves a grain value in gDet.
 float relief(vec3 p, float f0, float s, float decay, float ridged) {
   float h = 0.0, f = f0, a = s / f0, d = 0.0, w = 1.0;
+  int lim = max(3, int(10.0 * uQ + 0.5));
   for (int i = 0; i < 10; i++) {
-    if (f > gFmax) break;
+    if (i >= lim || f > gFmax) break;
     float fade = 1.0 - smoothstep(0.08, 0.3, f * gFw);
     if (fade <= 0.0) break;
     float g = gnoise(p * f);
@@ -93,8 +96,9 @@ float dunes(vec3 n, vec3 q, float k, float amp) {
 float craters(vec3 p, int scales, out float ejecta) {
   float h = 0.0; ejecta = 0.0;
   float f = 4.0;
+  int lim = max(min(scales, 3), int(float(scales) * uQ + 0.5));
   for (int i = 0; i < 10; i++) {
-    if (i >= scales || f > gFmax * 0.7) break;
+    if (i >= lim || f > gFmax * 0.7) break;
     float fade = 1.0 - smoothstep(0.08, 0.3, f * gFw);
     if (fade <= 0.0) break;
     vec3 q = p * f + float(i) * 7.31;

@@ -181,3 +181,40 @@ export function createPostPass() {
     },
   };
 }
+
+// Cheap FXAA (Lottes' FXAA 1.0 variant) for presets without MSAA. Runs after the tone-mapping OutputPass, on display values.
+const FXAA_SHADER = {
+  uniforms: { tDiffuse: { value: null }, uInv: { value: new THREE.Vector2(1 / 1280, 1 / 720) } },
+  vertexShader: /* glsl */ `varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+  fragmentShader: /* glsl */ `
+    uniform sampler2D tDiffuse;
+    uniform vec2 uInv;
+    varying vec2 vUv;
+    float lum(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
+    void main() {
+      vec3 M = texture2D(tDiffuse, vUv).rgb;
+      vec3 NW = texture2D(tDiffuse, vUv + vec2(-1.0, -1.0) * uInv).rgb;
+      vec3 NE = texture2D(tDiffuse, vUv + vec2(1.0, -1.0) * uInv).rgb;
+      vec3 SW = texture2D(tDiffuse, vUv + vec2(-1.0, 1.0) * uInv).rgb;
+      vec3 SE = texture2D(tDiffuse, vUv + vec2(1.0, 1.0) * uInv).rgb;
+      float lM = lum(M), lNW = lum(NW), lNE = lum(NE), lSW = lum(SW), lSE = lum(SE);
+      float lMin = min(lM, min(min(lNW, lNE), min(lSW, lSE)));
+      float lMax = max(lM, max(max(lNW, lNE), max(lSW, lSE)));
+      if (lMax - lMin < max(0.04, lMax * 0.125)) { gl_FragColor = vec4(M, 1.0); return; }
+      vec2 dir = vec2(-((lNW + lNE) - (lSW + lSE)), (lNW + lSW) - (lNE + lSE));
+      float reduce = max((lNW + lNE + lSW + lSE) * 0.03125, 1.0 / 128.0);
+      dir = clamp(dir / (min(abs(dir.x), abs(dir.y)) + reduce), -6.0, 6.0) * uInv;
+      vec3 A = 0.5 * (texture2D(tDiffuse, vUv + dir * (1.0 / 3.0 - 0.5)).rgb + texture2D(tDiffuse, vUv + dir * (2.0 / 3.0 - 0.5)).rgb);
+      vec3 B = A * 0.5 + 0.25 * (texture2D(tDiffuse, vUv + dir * -0.5).rgb + texture2D(tDiffuse, vUv + dir * 0.5).rgb);
+      float lB = lum(B);
+      gl_FragColor = vec4((lB < lMin || lB > lMax) ? A : B, 1.0);
+    }`,
+};
+
+export function createFxaaPass() {
+  const pass = new ShaderPass(FXAA_SHADER);
+  return {
+    pass,
+    setSize(w, h) { pass.uniforms.uInv.value.set(1 / w, 1 / h); }, // drawing-buffer pixels
+  };
+}

@@ -300,6 +300,14 @@ export const FIELD_PROFILES = {
       { cell: 1500, perCell: 0.5, rMin: 8, rMax: 45, view: 9000 },
     ],
   },
+  // Whole belts (main, Kuiper): sparse big rocks everywhere in the belt, so slowing down
+  // anywhere in it shows asteroids. No drive limit; above sweepMaxSpeed rocks are passed in
+  // a blur and don't collide (the clusters are where dodging happens).
+  belt: {
+    cap: Infinity,
+    sweepMaxSpeed: 3000,
+    octaves: [{ cell: 900, perCell: 0.5, rMin: 1.5, rMax: 30, view: 7000 }],
+  },
   // Saturn's rings: dense boulders in a thin sheet. Slow, tight flying.
   ring: {
     cap: 12,
@@ -327,7 +335,7 @@ function buildFields() {
   cluster("ceres-field", "Ceres debris field", "sun", trailing("ceres", 40_000), 14_000);
   cluster("vesta-field", "Vesta debris field", "sun", trailing("vesta", 30_000), 10_000);
   cluster("pallas-field", "Pallas debris field", "sun", trailing("pallas", 30_000), 9_000);
-  for (let i = 0; i < 70; i++) {
+  for (let i = 0; i < 100; i++) {
     const h = (k) => hash01(`belt/${i}/${k}`);
     const r = (2.15 + h("r") * 1.1) * KM_PER_AU;
     const L = h("L") * 2 * Math.PI;
@@ -370,6 +378,18 @@ function buildFields() {
     gaps: [[117_580, 122_170], [133_400, 133_750]],
     basis: [x, y, z], seed: Math.floor(hash01("saturn-rings") * 2 ** 31),
   });
+  // Ambient belts around the Sun (ecliptic plane; the frame's y axis is ecliptic north).
+  const IDENT_B = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+  for (const [id, name, inner, outer, half] of [
+    ["main-belt", "Main asteroid belt", 2.1, 3.3, 0.12],
+    ["kuiper-belt", "Kuiper belt", 30, 50, 4],
+  ]) {
+    fields.push({
+      id, name, sys: "sun", shape: "belt", profile: "belt", center: [0, 0, 0],
+      inner: inner * KM_PER_AU, outer: outer * KM_PER_AU, halfThickness: half * KM_PER_AU,
+      basis: IDENT_B, seed: Math.floor(hash01(id) * 2 ** 31),
+    });
+  }
   return fields;
 }
 

@@ -98,6 +98,13 @@ export function density(field, q) {
   }
   const rho = Math.hypot(q[0], q[2]);
   if (rho < field.inner || rho > field.outer) return 0;
+  if (field.shape === "belt") {
+    if (Math.abs(q[1]) > field.halfThickness) return 0;
+    // Thinner towards the edges and the top/bottom, with large-scale clumps.
+    const k = 3e6;
+    const edge = Math.min(1, (rho - field.inner) / (0.15 * (field.outer - field.inner)), (field.outer - rho) / (0.15 * (field.outer - field.inner)));
+    return edge * (1 - (q[1] / field.halfThickness) ** 2) * (0.25 + valueNoise(field.seed, q[0] / k, q[1] / k, q[2] / k));
+  }
   for (const [a, b] of field.gaps ?? []) if (rho > a && rho < b) return 0.03;
   // Ringlets: radial bands of varying density, like the real thing.
   const band = valueNoise(field.seed, rho / 900, 0.5, 0.5) * 0.7 + valueNoise(field.seed + 1, rho / 90, 0.5, 0.5) * 0.3;
@@ -133,8 +140,9 @@ function cellRocks(field, oi, ix, iy, iz, out) {
 function forCells(field, oi, lo, hi, visit, maxCells = 200_000) {
   const C = profileOf(field).octaves[oi].cell;
   const ring = field.shape === "ring";
-  const ext = ring ? field.outer : field.radius;
-  const yExt = ring ? field.halfThickness : field.radius;
+  const annulus = field.shape !== "sphere";
+  const ext = annulus ? field.outer : field.radius;
+  const yExt = annulus ? field.halfThickness : field.radius;
   const a0 = Math.floor(Math.max(lo[0], -ext) / C), a1 = Math.floor(Math.min(hi[0], ext) / C);
   const c0 = Math.floor(Math.max(lo[2], -ext) / C), c1 = Math.floor(Math.min(hi[2], ext) / C);
   let b0, b1;

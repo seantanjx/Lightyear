@@ -30,6 +30,10 @@ export function createInput({ target, enabled = () => true, onAction = () => {},
   const look = { yaw: 0, pitch: 0 }; // yaw: right +, pitch: up +
   let rmb = false;
   let lmb = false; // fire (only counts while pointer-locked)
+  // The laser fires one pulse per press (the sim edge-detects `fire`), so a press and release
+  // that both land between two frames must still show up: every press latches this flag, and
+  // the next frame reports fire = true at least once, then clears it.
+  let fireLatch = false;
   let alt = false;
   let moved = false;
   let locked = false;
@@ -42,6 +46,7 @@ export function createInput({ target, enabled = () => true, onAction = () => {},
     keys.clear();
     rmb = false;
     lmb = false;
+    fireLatch = false;
     alt = false;
   }
 
@@ -55,6 +60,7 @@ export function createInput({ target, enabled = () => true, onAction = () => {},
     }
     if (typing(e) && e.code !== "Escape" && !enabled()) return;
     keys.add(e.code);
+    if (e.code === "Space" && !e.repeat && enabled()) fireLatch = true;
     if (e.code === "Tab") {
       if (!enabled()) return;
       e.preventDefault();
@@ -100,7 +106,10 @@ export function createInput({ target, enabled = () => true, onAction = () => {},
   document.addEventListener("mousedown", (e) => {
     if (e.button === 2 && enabled()) rmb = true;
     // The click that engages pointer lock arrives while !locked, so it never fires.
-    if (e.button === 0 && enabled() && locked) lmb = true;
+    if (e.button === 0 && enabled() && locked) {
+      lmb = true;
+      fireLatch = true;
+    }
   });
   document.addEventListener("mouseup", (e) => {
     if (e.button === 2) rmb = false;
@@ -117,6 +126,7 @@ export function createInput({ target, enabled = () => true, onAction = () => {},
     if (!locked) {
       rmb = false;
       lmb = false;
+      fireLatch = false;
       alt = false;
     }
     onLock(locked);
@@ -152,6 +162,7 @@ export function createInput({ target, enabled = () => true, onAction = () => {},
       padPrev[name] = now;
     };
     edge("Y", 3, () => onAction("camera"));
+    edge("RB", 5, () => (fireLatch = true));
     edge("DL", 14, () => onAction("target", -1));
     edge("DR", 15, () => onAction("target", 1));
     const ax = (i) => dz(pad.axes[i] ?? 0);
@@ -201,10 +212,11 @@ export function createInput({ target, enabled = () => true, onAction = () => {},
       boost: keys.has("ShiftLeft") || keys.has("ShiftRight") || !!pad?.boost,
       stop: keys.has("KeyX") || !!pad?.stop,
       align: keys.has("KeyF") || !!pad?.align,
-      fire: lmb || keys.has("Space") || !!pad?.fire,
+      fire: lmb || keys.has("Space") || !!pad?.fire || fireLatch,
       look: { yaw: look.yaw, pitch: look.pitch },
       stick: { x: sx, y: sy },
     };
+    fireLatch = false;
     for (const [key, v] of Object.entries(inject)) {
       if (typeof v === "boolean") out[key] = out[key] || v;
       else if (typeof v === "number") out[key] = clamp1(out[key] + v);

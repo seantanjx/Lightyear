@@ -117,32 +117,6 @@ export function createAudio() {
     lfo.start();
     pad.connect(master);
 
-    // Mining laser: a buzzy detuned saw/square pair through a bandpass, plus hissy noise.
-    // Silent until update() opens `laser`; the sizzle only opens while the beam is on a rock.
-    const laser = gain(0);
-    const laserBP = filter("bandpass", 1400, 1.2);
-    const lasOscs = [];
-    for (const [type, mult] of [["sawtooth", 1], ["square", 1.012]]) {
-      const o = ctx.createOscillator();
-      o.type = type;
-      o.frequency.value = 330 * mult;
-      o.connect(laserBP);
-      o.start();
-      lasOscs.push([o, mult]);
-    }
-    const lasHiss = gain(0.5);
-    const lasHP = filter("highpass", 3000);
-    loop(whiteBuf).connect(lasHP);
-    lasHP.connect(lasHiss);
-    lasHiss.connect(laserBP);
-    laserBP.connect(laser);
-    laser.connect(master);
-    const sizzle = gain(0);
-    const sizBP = filter("bandpass", 5200, 0.9);
-    loop(whiteBuf).connect(sizBP);
-    sizBP.connect(sizzle);
-    sizzle.connect(master);
-
     // Hover thruster: breathy filtered noise (a wide bandpass plus a low rumble), silent until
     // update via hover(); a slow flutter keeps it from sounding like a static hiss.
     const hov = gain(0);
@@ -164,7 +138,7 @@ export function createAudio() {
     flutter.start();
     hov.connect(master);
 
-    g = { master, engine, engLP, oscGain, whoosh, whBP, pad, laser, laserBP, lasOscs, sizzle, hov, hovBP };
+    g = { master, engine, engLP, oscGain, whoosh, whBP, pad, hov, hovBP };
   }
 
   function env(node, t, peak, attack, decay) {
@@ -226,16 +200,55 @@ export function createAudio() {
         g.pad.gain.setTargetAtTime(paused ? 0.01 : 0.02, t, 0.5);
       });
     },
-    // Per frame: { firing, heat 0..1, onRock }. Tone pitch rises with heat.
-    laser({ firing, heat = 0, onRock = false }) {
+    // One laser pulse (call per shot event): a sharp downward-swept saw "pew" plus a noise
+    // crack at the front. Pitch rises a little with heat (0..1), so mashing the trigger
+    // sounds strained.
+    zap(heat = 0) {
       if (!g) return;
       safe(() => {
         const t = ctx.currentTime;
-        g.laser.gain.setTargetAtTime(firing ? 0.07 : 0, t, firing ? 0.02 : 0.05);
-        g.sizzle.gain.setTargetAtTime(firing && onRock ? 0.05 : 0, t, 0.05);
-        const k = 1 + 0.3 * clamp(heat, 0, 1);
-        for (const [o, mult] of g.lasOscs) o.frequency.setTargetAtTime(330 * mult * k, t, 0.05);
-        g.laserBP.frequency.setTargetAtTime(1400 * k, t, 0.05);
+        const k = 1 + 0.35 * clamp(heat, 0, 1);
+        const dur = 0.14;
+        const o = ctx.createOscillator();
+        o.type = "sawtooth";
+        o.frequency.setValueAtTime(1500 * k, t);
+        o.frequency.exponentialRampToValueAtTime(260 * k, t + dur);
+        const bp = filter("bandpass", 1800 * k, 1.1);
+        const e = gain(0);
+        env(e, t, 0.2, 0.002, dur);
+        o.connect(bp);
+        bp.connect(e);
+        e.connect(g.master);
+        o.start(t);
+        o.stop(t + dur + 0.05);
+        const src = ctx.createBufferSource();
+        src.buffer = whiteBuf;
+        const hp = filter("highpass", 3500);
+        const ne = gain(0);
+        env(ne, t, 0.1, 0.001, 0.035);
+        src.connect(hp);
+        hp.connect(ne);
+        ne.connect(g.master);
+        src.start(t);
+        src.stop(t + 0.08);
+      });
+    },
+    // A shot landed on a rock: a small dry tick.
+    tick() {
+      if (!g) return;
+      safe(() => {
+        const t = ctx.currentTime + 0.03;
+        tone(190, t, 0.07, 0.35, "triangle", 90);
+        const src = ctx.createBufferSource();
+        src.buffer = whiteBuf;
+        const bp = filter("bandpass", 2200, 1.5);
+        const e = gain(0);
+        env(e, t, 0.12, 0.001, 0.03);
+        src.connect(bp);
+        bp.connect(e);
+        e.connect(g.master);
+        src.start(t);
+        src.stop(t + 0.06);
       });
     },
     // Per frame: { active (hovering, engines lit), thrust (m/s^2, ~ gravity + climb command) }.
@@ -302,7 +315,7 @@ export function createAudio() {
         tone(420, t + dur - 0.02, 0.06, 0.08, "square", 260);
       });
     },
-    // Soft double beep: the laser is about to shut off / has shut off.
+    // Soft double beep: the laser is about to overheat / has overheated.
     warn() {
       if (!g) return;
       safe(() => {
