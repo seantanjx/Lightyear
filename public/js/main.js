@@ -24,6 +24,7 @@ const $ = (id) => document.getElementById(id);
 
 async function boot() {
   document.documentElement.classList.toggle("touch", IS_TOUCH);
+  if (IS_TOUCH) fitToVisibleArea();
   await loading.step(0.06, "Reading the ship's logbook…");
   const settings = store.loadSettings();
   const audio = createAudio();
@@ -424,6 +425,26 @@ async function boot() {
   };
   requestAnimationFrame(frame);
   loading.done();
+}
+
+// Touch devices: some mobile browsers lay fixed elements out against a viewport wider or taller than what is actually
+// visible (side bars beside the notch, toolbars), which pushed right-anchored controls off screen. The body is sized
+// to the measured visible area and made the containing block for every fixed element (style.css `.touch body`).
+function fitToVisibleArea() {
+  const root = document.documentElement;
+  const apply = () => {
+    const vv = window.visualViewport;
+    const w = Math.round(vv?.width ?? window.innerWidth);
+    const h = Math.round(vv?.height ?? window.innerHeight);
+    if (root.style.getPropertyValue("--app-w") === `${w}px` && root.style.getPropertyValue("--app-h") === `${h}px`) return;
+    root.style.setProperty("--app-w", `${w}px`);
+    root.style.setProperty("--app-h", `${h}px`);
+    window.dispatchEvent(new Event("resize")); // renderer + HUD canvas re-measure
+  };
+  apply();
+  window.visualViewport?.addEventListener("resize", apply);
+  window.addEventListener("orientationchange", () => setTimeout(apply, 250));
+  window.addEventListener("resize", () => requestAnimationFrame(apply));
 }
 
 function hud0Error(msg) {

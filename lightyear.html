@@ -4,7 +4,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
   <title>Lightyear</title>
@@ -267,6 +267,11 @@ details > summary { cursor: pointer; color: var(--muted); margin: 10px 0; }
 .touch #start { cursor: default; }
 .touch #hint { display: none; }
 
+/* Touch: the body is exactly the visible area (main.js fitToVisibleArea sets --app-w/--app-h) and, through the
+   transform, the containing block of every fixed element, so nothing can be laid out beyond what's on screen. */
+.touch body { position: relative; width: var(--app-w, 100vw); height: var(--app-h, 100vh); transform: translate(0, 0); overflow: hidden; }
+.touch canvas { width: 100%; height: 100%; }
+
 /* layers: canvases < #touch (5) < #hud (6, panels that take taps: nav, arrival) < screens (20) < rotate (50) */
 .touch #touch { position: fixed; inset: 0; z-index: 5; pointer-events: none; touch-action: none; user-select: none; -webkit-user-select: none; }
 .touch #hud { z-index: 6; }
@@ -330,8 +335,8 @@ details > summary { cursor: pointer; color: var(--muted); margin: 10px 0; }
 .t-recenter { display: none !important; }
 .t-tilt .t-recenter { display: flex !important; }
 
-/* roll / strafe: just above the joystick base */
-.t-roll { position: absolute; left: var(--ml); bottom: calc(var(--mb) + var(--stick) + 10px); width: var(--stick); display: flex; justify-content: space-between; padding: 0 6px; pointer-events: none; }
+/* roll / strafe: beside the joystick base (above it collided with the target panel on short screens) */
+.t-roll { position: absolute; left: calc(var(--ml) + var(--stick) + 12px); bottom: calc(var(--mb) + var(--stick) / 2 - 26px); display: flex; gap: 8px; pointer-events: none; }
 .t-roll .t-btn { position: static; width: 52px; height: 52px; font-size: 16px; }
 
 /* fixed 360-degree joystick, bottom-left */
@@ -346,7 +351,7 @@ details > summary { cursor: pointer; color: var(--muted); margin: 10px 0; }
 .t-tilt .t-stick { display: none; }
 
 /* vertical throttle bar, right edge, vertically centred */
-.t-throttle { position: absolute; right: var(--mr); top: 50%; width: var(--bar-w); height: max(200px, 55vh); transform: translateY(-50%);
+.t-throttle { position: absolute; right: var(--mr); top: 50%; width: var(--bar-w); height: max(170px, 55%); transform: translateY(-50%);
   border-radius: 999px; overflow: hidden; pointer-events: auto; touch-action: none; border: 1.5px solid var(--ring); background: var(--glass);
   -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px); user-select: none; -webkit-user-select: none; }
 /* y(v) = 23px + (1 - v)/2 * (100% - 46px): the thumb centre's travel */
@@ -385,11 +390,26 @@ details > summary { cursor: pointer; color: var(--muted); margin: 10px 0; }
 @media (max-height: 420px) {
   #touch { --ml: max(16px, env(safe-area-inset-left, 0px)); --mb: max(14px, env(safe-area-inset-bottom, 0px)); --stick: 120px; --bar-w: 60px; }
   .t-roll .t-btn { width: 46px; height: 46px; }
-  .t-roll { bottom: calc(var(--mb) + var(--stick) + 6px); }
+  .t-roll { bottom: calc(var(--mb) + var(--stick) / 2 - 23px); }
   .t-a-fire { width: 78px; height: 78px; }
   .t-a-stop { right: 90px; }
   .t-a-align { bottom: 90px; right: 11px; }
   .t-knob { width: 50px; height: 50px; margin: -25px 0 0 -25px; }
+}
+
+/* very short: a browser's toolbars leave ~330 px of a landscape phone */
+@media (max-height: 360px) {
+  #touch { --stick: 108px; --bar-w: 56px; --mb: 10px; }
+  .t-knob { width: 44px; height: 44px; margin: -22px 0 0 -22px; }
+  .t-a-fire { width: 70px; height: 70px; }
+  .t-a-stop, .t-a-align { width: 50px; height: 50px; }
+  .t-a-stop { right: 80px; }
+  .t-a-align { bottom: 80px; right: 10px; }
+  .t-top .t-btn { width: 42px; height: 36px; }
+  .touch #target { top: 46px; width: 160px; padding: 4px 8px 5px; }
+  .touch #target dl { font-size: 11px; }
+  .touch #speed, .touch #lander { padding: 4px 8px 5px; }
+  .touch #speed #s-value, .touch #lander #l-alt { font-size: 22px; }
 }
 
 /* portrait: ask for landscape (main.js pauses the game while this shows) */
@@ -9883,6 +9903,7 @@ const $ = (id) => document.getElementById(id);
 
 async function boot() {
   document.documentElement.classList.toggle("touch", IS_TOUCH);
+  if (IS_TOUCH) fitToVisibleArea();
   await loading.step(0.06, "Reading the ship's logbook…");
   const settings = store.loadSettings();
   const audio = createAudio();
@@ -10283,6 +10304,26 @@ async function boot() {
   };
   requestAnimationFrame(frame);
   loading.done();
+}
+
+// Touch devices: some mobile browsers lay fixed elements out against a viewport wider or taller than what is actually
+// visible (side bars beside the notch, toolbars), which pushed right-anchored controls off screen. The body is sized
+// to the measured visible area and made the containing block for every fixed element (style.css `.touch body`).
+function fitToVisibleArea() {
+  const root = document.documentElement;
+  const apply = () => {
+    const vv = window.visualViewport;
+    const w = Math.round(vv?.width ?? window.innerWidth);
+    const h = Math.round(vv?.height ?? window.innerHeight);
+    if (root.style.getPropertyValue("--app-w") === `${w}px` && root.style.getPropertyValue("--app-h") === `${h}px`) return;
+    root.style.setProperty("--app-w", `${w}px`);
+    root.style.setProperty("--app-h", `${h}px`);
+    window.dispatchEvent(new Event("resize")); // renderer + HUD canvas re-measure
+  };
+  apply();
+  window.visualViewport?.addEventListener("resize", apply);
+  window.addEventListener("orientationchange", () => setTimeout(apply, 250));
+  window.addEventListener("resize", () => requestAnimationFrame(apply));
 }
 
 function hud0Error(msg) {
