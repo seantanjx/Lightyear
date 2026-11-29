@@ -5,7 +5,7 @@ the Moon, blast your way through asteroid swarms, and cross 1,800 light-years to
 
 **[▶ Try it out](https://seantanjx.github.io/Lightyear/)** · works on desktop and phone · no install, no account
 
-![A heavy plasma shot detonating in a debris field](docs/img/heavy-shot.png)
+![Leaving Earth: the ship in chase view over a real-scale Earth](docs/img/earth.jpg)
 
 ## What's in it
 
@@ -26,7 +26,16 @@ the Moon, blast your way through asteroid swarms, and cross 1,800 light-years to
   bends reality for fun. See the [guide](docs/universe-and-physics.md).
 - **Phone-ready.** Touch controls with an on-screen joystick and throttle bar, or tilt steering, graphics that adapt to the device.
 
-![Touch controls while landing on the Moon](docs/img/touch-landing.png)
+<table>
+  <tr>
+    <td width="50%"><a href="docs/img/heavy-shot.jpg"><img src="docs/img/heavy-shot.jpg" alt="A charged heavy plasma shot detonating in the Ceres debris field"></a><br><sub>A charged heavy shot detonating in the Ceres debris field</sub></td>
+    <td width="50%"><a href="docs/img/rings.jpg"><img src="docs/img/rings.jpg" alt="Inside Saturn's rings, 128,000 km from the planet's centre"></a><br><sub>Inside Saturn's rings, 128,000 km from the planet's centre</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><a href="docs/img/landing.jpg"><img src="docs/img/landing.jpg" alt="Hover mode 3 km above the Moon's craters, with the landing HUD"></a><br><sub>Hover mode over the Moon's craters, real lunar gravity (1.62 m/s²)</sub></td>
+    <td width="50%"><a href="docs/img/phone-landing.jpg"><img src="docs/img/phone-landing.jpg" alt="The same landing on an iPhone, with the joystick, throttle and fire controls"></a><br><sub>On a phone: joystick, throttle bar and plasma cannon</sub></td>
+  </tr>
+</table>
 
 ## Play
 
