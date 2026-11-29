@@ -24,7 +24,7 @@ the Moon, blast your way through asteroid swarms, and cross 1,800 light-years to
 - **Real physics where it counts.** Float64 maths with per-star-system frames (precise to metres anywhere in a
   1,800 ly universe), real surface gravity, swept collision at 100+ km/s, and an honest list of where the game
   bends reality for fun. See the [guide](docs/universe-and-physics.md).
-- **Phone-ready.** Touch controls with an on-screen stick or tilt steering, graphics that adapt to the device.
+- **Phone-ready.** Touch controls with an on-screen joystick and throttle bar, or tilt steering, graphics that adapt to the device.
 
 ![Touch controls while landing on the Moon](docs/img/touch-landing.png)
 
@@ -75,12 +75,12 @@ secure pages); the stick works everywhere.
 
 | Control | Action |
 |---------|--------|
-| Left thumb | floating stick: steer (in hover mode: up/down climbs and descends, left/right turns) |
+| Left joystick | steer in any direction (in hover mode: up/down climbs and descends, left/right turns) |
 | Tilt (optional) | pause menu → Steering → tilt: turn the phone like a wheel to yaw, tip it to pitch |
-| THRUST / BRAKE | hold (FWD / BACK in hover mode); slide your thumb between them |
-| BOOST, ALIGN | tap on / tap off |
-| FIRE | tap for a bolt, hold to charge a heavy shot |
-| STOP / ◀ ▶ | all-stop / roll (HOLD / strafe in hover mode) |
+| Throttle bar (right edge) | push up for thrust, all the way up for boost; pull down to brake; release and it springs to the middle (FWD / FAST / BACK in hover mode) |
+| FIRE | tap for a bolt, hold to charge a heavy shot (ring fills), release to fire |
+| ALIGN / STOP | toggle auto-align on target / all-stop (HOLD in hover mode) |
+| ◀ ▶ above the joystick | roll (strafe in hover mode) |
 | Top bar | pause, nav panel, camera, previous / next target |
 | Drag on empty space | look around |
 

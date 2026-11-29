@@ -1,8 +1,10 @@
-// Touch controls: floating virtual stick, hold/toggle buttons, free-look drag, optional tilt steering.
+// Touch controls: fixed 360-degree joystick (left), vertical throttle bar (right), round hold/toggle buttons,
+// free-look drag, optional tilt steering.
 // Builds its own DOM inside `root`; frame(dt) returns a partial control frame that input.js merges like the gamepad.
 import { screenAngle, tiltControls, tiltPose, toScreen, upInDevice } from "./tilt.js";
 
-const STICK_RADIUS = 60; // css px
+const THR_DEAD = 0.15; // throttle rest band
+const THR_BOOST = 0.85; // above this: thrust + boost
 const STICK_DEADZONE = 0.08;
 const LOOK_GAIN = 0.005; // rad per px at sensitivity 1
 const LOOK_TAU = 0.18; // s: free look springs back
@@ -24,11 +26,12 @@ function h(tag, cls, text) {
 export function createTouchControls({ root, enabled = () => true, onAction = () => {}, settings = { sensitivity: 1, invertY: false } }) {
   let mode = "cruise";
   let steering = "stick";
-  let boostOn = false;
+  let throttle = 0; // -1 (brake) .. +1 (boost), 0 at rest
   let alignOn = false;
   let fireLatch = false;
+  let charge = 0;
   const look = { yaw: 0, pitch: 0 };
-  const ptrs = new Map(); // pointerId -> { kind: "stick"|"look"|"btn"|"tap", btn?, x, y, ox, oy }
+  const ptrs = new Map(); // pointerId -> { kind: "stick"|"thr"|"look"|"btn"|"tap", btn?, x, y }
   const stick = { x: 0, y: 0 }; // x right +, y down +, unit disc
   let tiltPoseNow = null;
   let tiltNeutral = null;
@@ -42,9 +45,24 @@ export function createTouchControls({ root, enabled = () => true, onAction = () 
   const zoneR = h("div", "t-zone t-zone-r");
   zoneR.dataset.zone = "right";
   const base = h("div", "t-stick");
-  const knob = h("div", "t-knob");
+  const knob = h("div", "t-knob rest");
   base.append(knob);
-  base.hidden = true;
+
+  // Throttle bar: zone backgrounds + tick labels + thumb; v in [-1, 1], up +.
+  const thr = h("div", "t-throttle");
+  thr.dataset.throttle = "1";
+  const segs = {};
+  for (const z of ["boost", "thrust", "rest", "brake"]) {
+    segs[z] = h("i", `t-seg t-seg-${z}`);
+    thr.append(segs[z]);
+  }
+  const thrLabels = {
+    boost: h("span", "t-tick t-tick-boost", "BOOST"),
+    thrust: h("span", "t-tick t-tick-thrust", "THRUST"),
+    brake: h("span", "t-tick t-tick-brake", "BRAKE"),
+  };
+  const thumb = h("div", "t-thumb rest");
+  thr.append(thrLabels.boost, thrLabels.thrust, thrLabels.brake, thumb);
 
   const labels = {}; // btn -> { glyph, cap } elements, for the hover relabel
   const btns = {};
@@ -67,8 +85,8 @@ export function createTouchControls({ root, enabled = () => true, onAction = () 
 
   const top = h("div", "t-top");
   button("pause", "t-small", "II", "pause", top);
-  button("nav", "t-small", "NAV", null, top);
-  button("camera", "t-small", "CAM", null, top);
+  button("nav", "t-small", "◎", "nav", top);
+  button("camera", "t-small", "◉", "cam", top);
   button("prev", "t-small", "◀", "tgt", top);
   button("next", "t-small", "▶", "tgt", top);
   button("recenter", "t-small t-recenter", "⌖", "centre", top);
@@ -80,22 +98,19 @@ export function createTouchControls({ root, enabled = () => true, onAction = () 
   const cl = h("div", "t-cluster");
   button("align", "t-toggle t-a-align", "ALIGN", null, cl);
   button("stop", "t-hold t-a-stop", "STOP", null, cl);
-  button("brake", "t-hold t-a-brake", "BRAKE", null, cl);
-  button("thrust", "t-hold t-a-thrust", "THRUST", null, cl);
-  button("boost", "t-toggle t-a-boost", "BOOST", null, cl);
   button("fire", "t-hold t-a-fire", "FIRE", null, cl);
 
-  root.append(zoneL, zoneR, base, top, rollG, cl);
+  root.append(zoneL, zoneR, base, thr, top, rollG, cl);
 
-  const HOLD = new Set(["rollL", "rollR", "stop", "brake", "thrust", "fire"]);
-  const TOGGLE = new Set(["boost", "align"]);
+  const HOLD = new Set(["rollL", "rollR", "stop", "fire"]);
+  const TOGGLE = new Set(["align"]);
 
   function relabel() {
     const hv = mode === "hover";
     labels.rollL.c.textContent = labels.rollR.c.textContent = hv ? "strafe" : "roll";
-    labels.thrust.g.textContent = hv ? "FWD" : "THRUST";
-    labels.brake.g.textContent = hv ? "BACK" : "BRAKE";
-    labels.boost.g.textContent = hv ? "FAST" : "BOOST";
+    thrLabels.thrust.textContent = hv ? "FWD" : "THRUST";
+    thrLabels.brake.textContent = hv ? "BACK" : "BRAKE";
+    thrLabels.boost.textContent = hv ? "FAST" : "BOOST";
     labels.stop.g.textContent = hv ? "HOLD" : "STOP";
     root.classList.toggle("t-hover", hv);
   }
@@ -107,7 +122,7 @@ export function createTouchControls({ root, enabled = () => true, onAction = () 
   };
   function paint() {
     for (const [name, b] of Object.entries(btns)) {
-      const on = name === "boost" ? boostOn : name === "align" ? alignOn : held(name);
+      const on = name === "align" ? alignOn : held(name);
       b.classList.toggle("on", on);
     }
   }
@@ -115,7 +130,6 @@ export function createTouchControls({ root, enabled = () => true, onAction = () 
   // --- buttons --------------------------------------------------------------------------
   function press(name) {
     if (name === "fire") fireLatch = true;
-    if ((name === "brake" || name === "stop") && boostOn) boostOn = false;
   }
 
   function beginButton(e, name) {
@@ -124,8 +138,7 @@ export function createTouchControls({ root, enabled = () => true, onAction = () 
       press(name);
     } else if (TOGGLE.has(name)) {
       ptrs.set(e.pointerId, { kind: "tap" });
-      if (name === "boost") boostOn = !boostOn;
-      else alignOn = !alignOn;
+      alignOn = !alignOn;
     } else {
       ptrs.set(e.pointerId, { kind: "tap" });
       if (name === "pause") onAction("escape");
@@ -141,23 +154,78 @@ export function createTouchControls({ root, enabled = () => true, onAction = () 
   // --- pointers -------------------------------------------------------------------------
   const hasKind = (k) => [...ptrs.values()].some((p) => p.kind === k);
 
+  const stickCentre = () => {
+    const r = base.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2, r: r.width / 2 };
+  };
+  function moveStick(e) {
+    const c = stickCentre();
+    let dx = (e.clientX - c.x) / c.r;
+    let dy = (e.clientY - c.y) / c.r;
+    const m = Math.hypot(dx, dy);
+    if (m > 1) {
+      dx /= m;
+      dy /= m;
+    }
+    stick.x = dx;
+    stick.y = dy;
+    // knob travels to the base rim
+    const lim = c.r - knob.offsetWidth / 2;
+    knob.style.transform = `translate(${dx * lim}px, ${dy * lim}px)`;
+  }
+  function setThrottle(v) {
+    throttle = clamp1(v);
+    const r = thr.getBoundingClientRect();
+    const half = (r.height - thumb.offsetHeight) / 2;
+    thumb.style.transform = `translateY(${-throttle * half}px)`;
+    paintThrottle();
+  }
+  function throttleFromY(y) {
+    const r = thr.getBoundingClientRect();
+    const half = (r.height - thumb.offsetHeight) / 2;
+    return (r.top + r.height / 2 - y) / half;
+  }
+  function paintThrottle() {
+    const z = throttle > THR_BOOST ? "boost" : throttle > THR_DEAD ? "thrust" : throttle < -THR_DEAD ? "brake" : "rest";
+    for (const [k, el] of Object.entries(segs)) el.classList.toggle("on", k === z);
+    thr.dataset.zone = z;
+  }
+  function releaseStick() {
+    stick.x = stick.y = 0;
+    knob.classList.add("rest");
+    knob.style.transform = "";
+  }
+  function releaseThrottle() {
+    throttle = 0;
+    thumb.classList.add("rest");
+    thumb.style.transform = "";
+    paintThrottle();
+  }
+  paintThrottle();
+
   root.addEventListener("pointerdown", (e) => {
     const b = e.target.closest?.("[data-btn]");
-    const z = e.target.closest?.("[data-zone]");
-    if (!b && !z) return;
+    const t = !b && e.target.closest?.("[data-throttle]");
+    const z = !b && !t && e.target.closest?.("[data-zone]");
+    if (!b && !t && !z) return;
     e.preventDefault();
     if (!enabled()) return;
     try {
       e.target.setPointerCapture?.(e.pointerId);
     } catch {}
     if (b) return beginButton(e, b.dataset.btn);
+    if (t) {
+      if (hasKind("thr")) return;
+      ptrs.set(e.pointerId, { kind: "thr" });
+      thumb.classList.remove("rest");
+      setThrottle(throttleFromY(e.clientY));
+      return;
+    }
     const useStick = z.dataset.zone === "left" && steering === "stick" && !hasKind("stick");
     if (useStick) {
-      ptrs.set(e.pointerId, { kind: "stick", ox: e.clientX, oy: e.clientY });
-      base.style.transform = `translate(${e.clientX}px, ${e.clientY}px)`;
-      knob.style.transform = "translate(0px, 0px)";
-      base.hidden = false;
-      stick.x = stick.y = 0;
+      ptrs.set(e.pointerId, { kind: "stick" });
+      knob.classList.remove("rest");
+      moveStick(e);
     } else {
       ptrs.set(e.pointerId, { kind: "look", x: e.clientX, y: e.clientY });
     }
@@ -167,16 +235,9 @@ export function createTouchControls({ root, enabled = () => true, onAction = () 
     const p = ptrs.get(e.pointerId);
     if (!p) return;
     if (p.kind === "stick") {
-      let dx = (e.clientX - p.ox) / STICK_RADIUS;
-      let dy = (e.clientY - p.oy) / STICK_RADIUS;
-      const m = Math.hypot(dx, dy);
-      if (m > 1) {
-        dx /= m;
-        dy /= m;
-      }
-      stick.x = dx;
-      stick.y = dy;
-      knob.style.transform = `translate(${dx * STICK_RADIUS}px, ${dy * STICK_RADIUS}px)`;
+      moveStick(e);
+    } else if (p.kind === "thr") {
+      setThrottle(throttleFromY(e.clientY));
     } else if (p.kind === "look") {
       const dx = e.clientX - p.x;
       const dy = e.clientY - p.y;
@@ -199,10 +260,8 @@ export function createTouchControls({ root, enabled = () => true, onAction = () 
     const p = ptrs.get(e.pointerId);
     if (!p) return;
     ptrs.delete(e.pointerId);
-    if (p.kind === "stick") {
-      stick.x = stick.y = 0;
-      base.hidden = true;
-    }
+    if (p.kind === "stick") releaseStick();
+    else if (p.kind === "thr") releaseThrottle();
     paint();
   }
   window.addEventListener("pointermove", onMove);
@@ -214,8 +273,8 @@ export function createTouchControls({ root, enabled = () => true, onAction = () 
 
   function releaseAll() {
     ptrs.clear();
-    stick.x = stick.y = 0;
-    base.hidden = true;
+    releaseStick();
+    releaseThrottle();
     fireLatch = false;
     paint();
   }
@@ -294,9 +353,9 @@ export function createTouchControls({ root, enabled = () => true, onAction = () 
       pitch,
       yaw,
       roll: (held("rollR") ? 1 : 0) - (held("rollL") ? 1 : 0),
-      thrust: held("thrust"),
-      brake: held("brake"),
-      boost: boostOn,
+      thrust: throttle > THR_DEAD,
+      brake: throttle < -THR_DEAD,
+      boost: throttle > THR_BOOST,
       stop: held("stop"),
       align: alignOn,
       fire: held("fire") || fireLatch,
@@ -325,8 +384,16 @@ export function createTouchControls({ root, enabled = () => true, onAction = () 
         recenter();
       } else {
         for (const [id, p] of ptrs) if (p.kind === "stick") ptrs.delete(id);
-        stick.x = stick.y = 0;
-        base.hidden = true;
+        releaseStick();
+      }
+    },
+    // Heavy-shot charge 0..1, drawn as a ring around FIRE.
+    setCharge(c) {
+      const v = Math.round(clamp(c || 0, 0, 1) * 100) / 100;
+      if (v !== charge) {
+        charge = v;
+        btns.fire.style.setProperty("--c", v);
+        btns.fire.classList.toggle("charging", v > 0);
       }
     },
     show(on) {

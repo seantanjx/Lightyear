@@ -9,6 +9,9 @@ export const PRESETS = {
   high: { msaa: 4, fxaa: false, bloomScale: 1, bgStars: 26000, dust: 1500, rockCap: 9000, sphereSeg: [128, 96], sphereNear: [384, 240], maxPr: 2, planetQ: 1, terrain: { k: 2.6, spacing: 0.007, cache: 1200, workers: 3 }, shadowMap: 2048 },
 };
 export const PRESET_ORDER = ["low", "medium", "high"];
+// Pixel-ratio ceiling of a preset. Phone/tablet screens are small (~0.3 MP in CSS px), so medium may render at 2x
+// there and still push far fewer pixels than a desktop; low stays at 1.25x.
+export const maxPrFor = (name, touch) => (touch ? (name === "low" ? 1.25 : 2) : PRESETS[name].maxPr);
 // The highest preset a device may use, by form factor (see autoPlan).
 export const maxPresetFor = (touch) => (touch ? "medium" : "high");
 // A requested quality name, clamped to what the device allows ("auto" passes through).
@@ -47,12 +50,13 @@ export function detectGpu(gl) {
 
 // Where auto starts. High DPI on a big screen is a cost of its own (4x the pixels of dpr 1 for the same window), so
 // it starts lower and lets the controller climb. Returns { top: preset it may climb back to, start: preset to start on,
-// maxPr, startPr }. Touch devices (phones/tablets) start on low and may climb to medium: small, very dense screens,
-// tile GPUs that pay heavily for MSAA, and sustained load throttles them within minutes, so high is never offered.
+// maxPr, startPr }. Touch devices (phones/tablets) start on medium at up to 2x resolution (their screens are small, so
+// that is still few pixels) and the controller drops to low only if frames actually run slow. High is never offered:
+// tile GPUs pay heavily for its MSAA, and sustained load throttles them within minutes.
 export function autoPlan(tier, dpr, cssW, cssH, touch = false) {
   if (touch) {
-    const maxPr = Math.min(dpr, 1.5);
-    return { top: "medium", start: "low", maxPr, startPr: Math.min(maxPr, 1.25) };
+    const maxPr = Math.min(dpr, 2);
+    return { top: "medium", start: "medium", maxPr, startPr: Math.min(maxPr, 1.5) };
   }
   const bigHiDpi = dpr >= 2 && cssW * cssH >= 1.0e6;
   if (tier === "integrated") {

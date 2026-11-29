@@ -58,24 +58,22 @@ export const CONTROLS = [
 ];
 
 export const CONTROLS_TOUCH = [
-  ["Left thumb", "floating stick: up/down pitch, left/right yaw"],
+  ["Left joystick", "any direction: up/down pitch, left/right yaw"],
   ["Tilt mode", "turn the phone like a wheel to yaw; push the top away to dive"],
   ["Re-centre", "top bar (tilt mode): set the current pose as neutral"],
-  ["◀ ▶ (left edge)", "roll (hold)"],
-  ["THRUST / BRAKE", "hold; slide between them"],
-  ["BOOST", "toggle (off with BRAKE / STOP)"],
+  ["Throttle bar (right)", "push up: thrust, all the way up: boost · pull down: brake · release: rest (speed holds)"],
+  ["◀ ▶ (above joystick)", "roll (hold)"],
   ["STOP", "all-stop (hold)"],
   ["ALIGN", "toggle auto-align on target (off when you steer)"],
-  ["FIRE", "tap: plasma bolt · hold: charge a heavy shot, release to fire"],
-  ["Right drag", "free look"],
+  ["FIRE", "tap: plasma bolt · hold: charge a heavy shot (ring), release to fire"],
+  ["Drag on empty space", "free look"],
   ["Top bar", "pause · nav · camera · previous / next target"],
   { head: "Hover & landing (within 8–30 km of airless bodies)" },
-  ["FWD / BACK", "forward / back"],
-  ["Stick up / down", "climb / descend"],
-  ["◀ ▶ (left edge)", "strafe"],
-  ["Stick left / right", "turn"],
+  ["Joystick up / down", "climb / descend"],
+  ["Joystick left / right", "turn"],
+  ["Throttle FWD / BACK", "forward / back (top: FAST, ×5 speed)"],
+  ["◀ ▶ (above joystick)", "strafe"],
   ["HOLD", "hover hold"],
-  ["FAST", "fast (×5 speed, toggle)"],
   { note: "Safe touchdown: under 4 m/s down, 6 m/s sideways, on a slope under 25°." },
 ];
 

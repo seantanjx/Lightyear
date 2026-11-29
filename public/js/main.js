@@ -333,6 +333,7 @@ async function boot() {
       }
     }
     touch?.setMode(state.ship.mode);
+    touch?.setCharge(state.laser?.charge ?? 0);
     const look = ctl?.look ?? { yaw: 0, pitch: 0 };
     renderer.frame(state, {
       dt: paused ? 0 : dt,

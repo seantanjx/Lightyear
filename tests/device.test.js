@@ -28,9 +28,9 @@ test("clampQuality: touch devices never get high", () => {
   assert.equal(clampQuality("bogus", false), "auto");
 });
 
-test("autoPlan: touch starts on low, may climb to medium, pixel ratio capped", () => {
+test("autoPlan: touch starts on medium (never high), pixel ratio capped at 2", () => {
   const p = autoPlan("integrated", 3, 852, 393, true);
-  assert.deepEqual([p.start, p.top], ["low", "medium"]);
-  assert.ok(p.maxPr <= 1.5 && p.startPr <= p.maxPr);
+  assert.deepEqual([p.start, p.top], ["medium", "medium"]);
+  assert.ok(p.maxPr <= 2 && p.startPr <= p.maxPr);
   assert.equal(autoPlan("discrete", 1, 1920, 1080).top, "high");
 });

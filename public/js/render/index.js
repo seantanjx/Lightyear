@@ -19,7 +19,7 @@ import { createLandscape } from "./landscape.js";
 import { createLaser } from "./laser.js";
 import { createOrbits } from "./orbits.js";
 import { createPlanets } from "./planets.js";
-import { AdaptiveResolution, PRESETS, PRESET_ORDER, autoPlan, clampQuality, detectGpu } from "./quality.js";
+import { AdaptiveResolution, PRESETS, PRESET_ORDER, autoPlan, clampQuality, detectGpu, maxPrFor } from "./quality.js";
 import { IS_TOUCH } from "../device.js";
 import { createShip } from "./ship.js";
 import { createSky } from "./sky.js";
@@ -119,10 +119,10 @@ export async function createRenderer(canvas, options = { quality: "auto" }) {
     applyPreset(presetName, plan);
     if (plan) {
       const level = PRESET_ORDER.indexOf(presetName);
-      adaptive = new AdaptiveResolution(plan.startPr, Math.min(plan.maxPr, PRESETS[presetName].maxPr), !!timer, level, PRESET_ORDER.indexOf(plan.top));
+      adaptive = new AdaptiveResolution(plan.startPr, Math.min(plan.maxPr, maxPrFor(presetName, IS_TOUCH)), !!timer, level, PRESET_ORDER.indexOf(plan.top));
       autoPlanNow = plan;
     } else { adaptive = null; autoPlanNow = null; }
-    const max = Math.min(window.devicePixelRatio || 1, PRESETS[presetName].maxPr);
+    const max = Math.min(window.devicePixelRatio || 1, maxPrFor(presetName, IS_TOUCH));
     wantPr = adaptive ? adaptive.pr : max;
     resize();
   }
@@ -342,7 +342,7 @@ export async function createRenderer(canvas, options = { quality: "auto" }) {
             adaptive.level = level;
             const name = PRESET_ORDER[level];
             applyPreset(name);
-            const max = Math.min(autoPlanNow.maxPr, PRESETS[name].maxPr);
+            const max = Math.min(autoPlanNow.maxPr, maxPrFor(name, IS_TOUCH));
             adaptive.retarget(max, step < 0 ? Math.min(max, 1) : Math.min(max, 1.25));
             wantPr = adaptive.pr;
             resize();
